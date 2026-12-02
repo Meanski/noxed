@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll, type Mock } from 'vitest'
-import type { PassThrough } from 'node:stream'
+import { PassThrough } from 'node:stream'
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -632,8 +632,10 @@ describe('k8s:logsGet', () => {
   it('aborts the request and rejects when the log body breaks off', async () => {
     const controller = { abort: vi.fn() }
     h.logFn.mockImplementationOnce(async (_ns: string, _pod: string, _c: string, stream: PassThrough) => {
-      stream.write('partial')
-      setImmediate(() => stream.destroy(new Error('socket hang up')))
+      const body = new PassThrough()
+      body.pipe(stream)
+      body.write('partial')
+      setImmediate(() => body.destroy(new Error('socket hang up')))
       return controller
     })
     const rejection = logsGet().catch((err: unknown) => err)
@@ -696,9 +698,42 @@ describe('k8s:logsStream and k8s:logsStop', () => {
       return controller
     })
     const sessionId = (await handler('k8s:logsStream')(event, 'ctx', 'default', 'pod-1', 'main', 50)) as string
+    await flush()
     expect(event.sender.send).toHaveBeenCalledWith('k8s:logEnd', sessionId, null)
     disposeK8sSessionsForSender(event.sender.id)
     expect(controller.abort).not.toHaveBeenCalled()
+  })
+
+  // What k8s.Log does with the response: pipes it into the stream it was given.
+  async function startPipedStream(event: FakeEvent = makeEvent()) {
+    const body = new PassThrough()
+    const controller = { abort: vi.fn(() => { body.destroy(new Error('This operation was aborted')) }) }
+    h.logFn.mockImplementationOnce(async (_ns: string, _pod: string, _c: string, stream: PassThrough) => {
+      body.pipe(stream)
+      return controller
+    })
+    const sessionId = (await handler('k8s:logsStream')(event, 'ctx', 'default', 'pod-1', 'main', 50)) as string
+    return { sessionId, body, controller, event }
+  }
+
+  it('reports a log body that breaks off and drops the session', async () => {
+    const { sessionId, body, controller, event } = await startPipedStream()
+    body.write('before the drop')
+    await flush()
+    body.destroy(new Error('terminated'))
+    await flush()
+    expect(event.sender.send).toHaveBeenCalledWith('k8s:logChunk', sessionId, 'before the drop')
+    expect(event.sender.send).toHaveBeenCalledWith('k8s:logEnd', sessionId, 'terminated')
+    expect(handler('k8s:logsStop')(event, sessionId)).toBeUndefined()
+    expect(controller.abort).not.toHaveBeenCalled()
+  })
+
+  it('stays quiet when the stream fails because it was stopped from this side', async () => {
+    const { sessionId, controller, event } = await startPipedStream()
+    handler('k8s:logsStop')(event, sessionId)
+    await flush()
+    expect(controller.abort).toHaveBeenCalledTimes(1)
+    expect(event.sender.send).not.toHaveBeenCalledWith('k8s:logEnd', sessionId, expect.anything())
   })
 
   it('drops chunks and end notifications for destroyed senders', async () => {

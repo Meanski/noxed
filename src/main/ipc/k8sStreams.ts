@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import type { IpcMainInvokeEvent, IpcMainEvent } from 'electron'
 import * as k8s from '@kubernetes/client-node'
-import { PassThrough } from 'node:stream'
+import { PassThrough, type Readable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import { validateK8sName, validatePort } from './security'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
@@ -10,6 +10,20 @@ import { logSessions, execSessions, pfSessions, makeId, safeLog, trackLogSession
 import type { ExecSession } from './k8sSessions'
 
 const LOG_READ_TIMEOUT_MS = 60_000
+
+/**
+ * The stream to hand k8s.Log. The client pipes the response body into it but
+ * leaves the body's own 'error' without a listener, so a dropped connection
+ * or an abort would be an uncaught exception in the main process and the
+ * stream would never end. This passes the failure on to the stream instead.
+ */
+function logBodyStream(): PassThrough {
+  const stream = new PassThrough()
+  stream.once('pipe', (body: Readable) => {
+    body.once('error', (err) => stream.destroy(err))
+  })
+  return stream
+}
 
 export function registerK8sStreamHandlers(): void {
   handleK8s('k8s:logsGet', async (_e, context: unknown, namespace: unknown, pod: unknown, container: unknown, tailLines: unknown, kubeconfigPath?: unknown) => {
@@ -23,12 +37,11 @@ export function registerK8sStreamHandlers(): void {
     if (!kc.getContexts().some((c) => c.name === ctx)) throw new ValidationError(`Unknown kube context: ${ctx}`)
     kc.setCurrentContext(ctx)
     const chunks: string[] = []
-    const stream = new PassThrough()
+    const stream = logBodyStream()
     stream.on('data', (chunk: Buffer) => chunks.push(chunk.toString()))
     const controller = await new k8s.Log(kc).log(safeNs, safePod, safeContainer, stream, { follow: false, tailLines: tail })
     try {
-      // The client pipes the response into `stream` without passing on a read
-      // error, so a connection that dies mid-body would otherwise never end it.
+      // The timeout covers a connection that stalls without failing.
       await finished(stream, { signal: AbortSignal.timeout(LOG_READ_TIMEOUT_MS) })
     } catch (err) {
       controller.abort()
@@ -48,25 +61,28 @@ export function registerK8sStreamHandlers(): void {
     const ctx = validateK8sName(context, 'context')
     if (!kc.getContexts().some((c) => c.name === ctx)) throw new ValidationError(`Unknown kube context: ${ctx}`)
     kc.setCurrentContext(ctx)
-    const stream = new PassThrough()
+    const stream = logBodyStream()
     const senderId = event.sender.id
-    let ended = false
 
     stream.on('data', (chunk: Buffer) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('k8s:logChunk', sessionId, chunk.toString())
       }
     })
-    stream.once('end', () => {
-      ended = true
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('k8s:logEnd', sessionId, null)
-      }
-      logSessions.delete(sessionId)
-    })
 
     const controller = await new k8s.Log(kc).log(safeNs, safePod, safeContainer, stream, { follow: true, tailLines: tail })
-    if (!ended) trackLogSession(sessionId, { controller, senderId })
+    trackLogSession(sessionId, { controller, senderId })
+    // No idle timeout here: a healthy pod can be quiet for as long as it likes.
+    finished(stream)
+      .then(() => null, (err: unknown) => toMessage(err))
+      .then((failure) => {
+        // Already gone means it was stopped from this side (the abort is what
+        // failed the stream), and the renderer isn't waiting to hear about it.
+        if (!logSessions.delete(sessionId)) return
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('k8s:logEnd', sessionId, failure)
+        }
+      })
     return sessionId
   })
 
