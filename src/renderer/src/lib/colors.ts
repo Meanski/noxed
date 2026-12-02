@@ -68,3 +68,15 @@ export function dbTypeLabel(dbType?: string): string {
   }
   return dbType ? (map[dbType] ?? dbType) : 'Database'
 }
+
+export function restartsColor(restarts: number): string {
+  if (restarts > 5) return '#EF4444'
+  if (restarts > 0) return '#F59E0B'
+  return 'var(--nox-text-2)'
+}
+
+export function jobDotColor(j: { failed: number; active: number }): string {
+  if (j.failed > 0) return '#EF4444'
+  if (j.active > 0) return '#F59E0B'
+  return '#10B981'
+}
