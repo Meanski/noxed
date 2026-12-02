@@ -13,10 +13,10 @@
   gtag('config', 'G-EEH922EKWJ');
 </script>
 <title>noxed — Free SSH Client, SFTP &amp; Server Manager</title>
-<meta name="description" content="noxed is a free, open-source SSH client and server manager for macOS, Windows and Linux. SSH sessions, SFTP, port forwarding, databases, Redis, Docker and Kubernetes in tabs of one desktop app." />
+<meta name="description" content="noxed is a free, open-source SSH client and server manager for macOS, Windows and Linux. SSH sessions, SFTP, RDP, port forwarding, databases, MongoDB, Redis, Docker and Kubernetes in tabs of one desktop app." />
 <link rel="canonical" href="https://noxed.app/" />
 <meta property="og:title" content="noxed — Free SSH Client, SFTP &amp; Server Manager" />
-<meta property="og:description" content="Free, open-source SSH sessions, SFTP, databases, Redis, Docker, and Kubernetes in one desktop app for macOS, Windows and Linux." />
+<meta property="og:description" content="Free, open-source SSH sessions, SFTP, RDP, databases, Redis, Docker, and Kubernetes in one desktop app for macOS, Windows and Linux." />
 <meta property="og:url" content="https://noxed.app/" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="noxed" />
@@ -793,7 +793,7 @@ footer > span { justify-self: end; }
     <h1>Every server.<br /><span class="grad">One window.</span></h1>
     <p class="hero-sub">
       noxed is a free, open-source SSH client and connection manager for people who live in terminals.
-      <strong>SSH, SFTP, databases, Redis, Docker, and Kubernetes</strong> —
+      <strong>SSH, SFTP, RDP, databases, Redis, Docker, and Kubernetes</strong> —
       tabs of a single desktop app, with live metrics streamed over the connection you already have.
     </p>
     <div class="hero-ctas">
@@ -1216,12 +1216,22 @@ footer > span { justify-self: end; }
       <div class="feat reveal">
         <div class="feat-icon"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-6"/><path d="M4 11.5v6c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-6"/></svg></div>
         <h3>Databases &amp; Redis</h3>
-        <p>Postgres, MySQL, and MariaDB with a schema browser, query history, and EXPLAIN. Redis with a key browser and a guarded CLI — destructive commands are blocked.</p>
+        <p>Postgres, MySQL, MariaDB, SQL Server, SQLite, and MongoDB. Browse schemas, edit rows safely, draw the ER diagram, export or import a table. Redis with a key browser and a guarded CLI.</p>
       </div>
       <div class="feat reveal">
         <div class="feat-icon"><svg viewBox="0 0 24 24"><path d="M12 2l8.5 4.1 2.1 9.2-5.9 7.4H7.3l-5.9-7.4 2.1-9.2L12 2Z"/><circle cx="12" cy="12" r="3"/></svg></div>
         <h3>Kubernetes</h3>
         <p>Multi-context dashboard for workloads, services, config, nodes, and events. Streamed pod logs, exec, port-forward, scale, and restart.</p>
+      </div>
+      <div class="feat reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
+        <h3>Remote desktop</h3>
+        <p>RDP into Windows machines in a tab, next to your terminals. A self-contained FreeRDP engine ships inside noxed on macOS and Windows; nothing else to install.</p>
+      </div>
+      <div class="feat reveal">
+        <div class="feat-icon"><svg viewBox="0 0 24 24"><path d="M12 3a4 4 0 0 1 4 4v1h1a3 3 0 0 1 0 6h-1v1a4 4 0 0 1-8 0v-1H7a3 3 0 0 1 0-6h1V7a4 4 0 0 1 4-4Z"/><path d="M10 11h4"/></svg></div>
+        <h3>AI agents, with your say-so</h3>
+        <p>An optional local MCP server lets an AI coding agent use your saved servers. Every command and file read waits for your approval in noxed; off by default.</p>
       </div>
     </div>
 
@@ -1304,7 +1314,7 @@ footer > span { justify-self: end; }
 <span class="p">$</span> npm run dist   <span class="c"># installers land in dist/</span></pre>
         </div>
         <p class="install-note">
-          Building needs Node.js 20+. Release builds are signed (macOS builds are notarized too).
+          Building needs Node.js 24+. Release builds are signed (macOS builds are notarized too).
           On Linux, install a keyring service (e.g. <code>libsecret-1-0</code>).
         </p>
       </div>
@@ -1621,7 +1631,7 @@ const io = new IntersectionObserver((entries) => {
 document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 
 /* ============ tech ticker ============ */
-const TECHS = ["OpenSSH", "SFTP", "PostgreSQL", "MySQL", "MariaDB", "Redis", "Docker", "Kubernetes", "ProxyJump", "SOCKS5", "Port forwarding", "xterm.js", "Touch ID", "~/.ssh/config"];
+const TECHS = ["OpenSSH", "SFTP", "PostgreSQL", "MySQL", "MariaDB", "SQL Server", "SQLite", "MongoDB", "Redis", "Docker", "Kubernetes", "RDP", "MCP", "ProxyJump", "SOCKS5", "Port forwarding", "xterm.js", "Touch ID", "~/.ssh/config"];
 document.getElementById("ticker").innerHTML =
   [...TECHS, ...TECHS].map((t) => `<span>${t}</span>`).join("");
 

@@ -122,7 +122,7 @@ service (GNOME Keyring or KWallet) must be running. On Debian/Ubuntu:
 
 ## Building from source
 
-Prerequisites: Node.js 20+ and npm. `npm install` also rebuilds the native
+Prerequisites: Node.js 24+ and npm. `npm install` also rebuilds the native
 keychain module (keytar) against Electron, so the first install needs network
 access and a few extra seconds.
 
