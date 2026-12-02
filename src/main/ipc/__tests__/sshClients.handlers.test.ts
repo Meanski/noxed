@@ -194,26 +194,58 @@ describe('connectRawClient', () => {
     expect(() => client.emit('error', new Error('late failure'))).not.toThrow()
   })
 
-  it('answers keyboard-interactive prompts with the password', async () => {
+  it('answers hidden password prompts with the password', async () => {
     fakeSsh.connectImpl = null
     const pending = connectRawClient({ host: 'h', port: 22, username: 'u', password: 'pw' })
     const client = lastClient()
     const finish = vi.fn()
-    client.emit('keyboard-interactive', '', '', '', ['Password:', 'Verification:'], finish)
+    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Password: ', echo: false }, { prompt: 'Retype password: ', echo: false }], finish)
     expect(finish).toHaveBeenCalledWith(['pw', 'pw'])
     client.emit('ready')
     await expect(pending).resolves.toBeTruthy()
   })
 
-  it('answers keyboard-interactive with an empty list when no password is set', async () => {
+  it('replies to an empty prompt round with no answers', async () => {
+    fakeSsh.connectImpl = null
+    const pending = connectRawClient({ host: 'h', port: 22, username: 'u', password: 'pw' })
+    const client = lastClient()
+    const finish = vi.fn()
+    client.emit('keyboard-interactive', '', '', '', [], finish)
+    expect(finish).toHaveBeenCalledWith([])
+    client.emit('ready')
+    await pending
+  })
+
+  it('never sends the password to a verification-code prompt, and stops the login', async () => {
+    fakeSsh.connectImpl = null
+    const pending = connectRawClient({ host: 'h', port: 22, username: 'u', password: 'pw' })
+    const client = lastClient()
+    const finish = vi.fn()
+    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Verification code:\x1b[2J', echo: false }], finish)
+    expect(finish).not.toHaveBeenCalled()
+    expect(client.end).toHaveBeenCalled()
+    await expect(pending).rejects.toBeInstanceOf(AuthRejectedError)
+    await expect(pending).rejects.toThrow('("Verification code: [2J")')
+  })
+
+  it('treats echoed prompts as something other than a password', async () => {
+    fakeSsh.connectImpl = null
+    const pending = connectRawClient({ host: 'h', port: 22, username: 'u', password: 'pw' })
+    const client = lastClient()
+    const finish = vi.fn()
+    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Password: ', echo: false }, { prompt: 'Duo passcode or option (1-3):', echo: true }], finish)
+    expect(finish).not.toHaveBeenCalled()
+    await expect(pending).rejects.toThrow("noxed can't answer yet")
+  })
+
+  it('stops rather than sending an empty answer when no password is saved', async () => {
     fakeSsh.connectImpl = null
     const pending = connectRawClient({ host: 'h', port: 22, username: 'u' })
     const client = lastClient()
     const finish = vi.fn()
-    client.emit('keyboard-interactive', '', '', '', ['Password:'], finish)
-    expect(finish).toHaveBeenCalledWith([])
-    client.emit('ready')
-    await pending
+    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Password:', echo: false }], finish)
+    expect(finish).not.toHaveBeenCalled()
+    await expect(pending).rejects.toThrow('none is saved for this connection')
   })
 })
 

@@ -284,7 +284,10 @@ async function connectDedicatedShell(config: SshConnectConfig, sender: WebConten
   // The executor can also throw (defaultAuthMethods refuses while locked).
   await new Promise<void>((resolve, reject) => {
     let ready = false
-    client.on('keyboard-interactive', answerPromptsWith(config.password))
+    client.on('keyboard-interactive', answerPromptsWith(config.password, (err) => {
+      reject(err)
+      client.end()
+    }))
     client.on('ready', () => {
       ready = true
       client.setNoDelay(true)

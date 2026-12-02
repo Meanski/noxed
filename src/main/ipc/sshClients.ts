@@ -98,10 +98,47 @@ export interface SshTarget {
   agentForward?: boolean
 }
 
-/** A keyboard-interactive listener that answers every prompt with the password (or gives up without one). */
-export function answerPromptsWith(password: string | undefined) {
+const MAX_PROMPT_IN_ERROR = 60
+
+/** A hidden prompt asking for a password, the only kind the saved password may answer. */
+export function isPasswordPrompt(prompt: unknown): boolean {
+  if (!prompt || typeof prompt !== 'object') return false
+  const { prompt: text, echo } = prompt as { prompt?: unknown; echo?: unknown }
+  return echo !== true && typeof text === 'string' && /password/i.test(text)
+}
+
+// Server-supplied text: strip control characters and keep it short before
+// showing it in an error.
+function promptLabel(prompt: unknown): string {
+  const text = (prompt as { prompt?: unknown } | null)?.prompt
+  if (typeof text !== 'string') return ''
+  return text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_PROMPT_IN_ERROR)
+}
+
+/**
+ * A keyboard-interactive listener that answers password prompts with the
+ * saved password and nothing else. A verification code (TOTP, Duo) or other
+ * question gets no answer at all: sending the password there is a certain
+ * failed attempt, which ban rules such as fail2ban count. Instead the login
+ * stops and `onUnanswerable` gets the reason.
+ */
+export function answerPromptsWith(password: string | undefined, onUnanswerable: (err: AuthRejectedError) => void) {
   return (_name: string, _instructions: string, _lang: string, prompts: unknown[], finish: (answers: string[]) => void): void => {
-    finish(password ? prompts.map(() => password) : [])
+    // Servers may send an empty round (e.g. after the last answer); it needs an empty reply.
+    if (prompts.length === 0) return finish([])
+    const other = prompts.find((p) => !isPasswordPrompt(p))
+    if (other !== undefined) {
+      const label = promptLabel(other)
+      onUnanswerable(new AuthRejectedError(
+        `The server asked for a verification code or other answer${label ? ` ("${label}")` : ''}, which noxed can't answer yet, so it stopped instead of sending your password`,
+      ))
+      return
+    }
+    if (!password) {
+      onUnanswerable(new AuthRejectedError('The server asked for a password, but none is saved for this connection'))
+      return
+    }
+    finish(prompts.map(() => password))
   }
 }
 
@@ -121,7 +158,12 @@ export function connectRawClient(target: SshTarget): Promise<Client> {
     const client = new Client()
     let settled = false
 
-    client.on('keyboard-interactive', answerPromptsWith(target.password))
+    client.on('keyboard-interactive', answerPromptsWith(target.password, (err) => {
+      if (settled) return
+      settled = true
+      reject(err)
+      client.end()
+    }))
     client.on('ready', () => {
       settled = true
       client.setNoDelay(true)

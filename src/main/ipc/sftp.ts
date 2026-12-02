@@ -183,7 +183,10 @@ async function openDedicatedSftp(event: IpcMainInvokeEvent, config: SftpConnectC
   await new Promise<void>((resolve, reject) => {
     client.on('ready', () => resolve())
     client.on('error', (err) => reject(describeConnectFailure(err)))
-    client.on('keyboard-interactive', answerPromptsWith(config.password))
+    client.on('keyboard-interactive', answerPromptsWith(config.password, (err) => {
+      reject(err)
+      client.end()
+    }))
     client.connect({
       host: config.host,
       port: config.port,

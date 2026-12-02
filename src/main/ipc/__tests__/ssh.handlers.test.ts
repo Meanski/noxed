@@ -262,20 +262,23 @@ describe('ssh:connect', () => {
     const client = fakeSsh.clients.at(-1)
     if (!client) throw new Error('no ssh client created')
     const finish = vi.fn()
-    client.emit('keyboard-interactive', '', '', '', ['Password:', 'Again:'], finish)
+    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Password:', echo: false }, { prompt: 'Password again:', echo: false }], finish)
     expect(finish).toHaveBeenCalledWith(['pw', 'pw'])
     client.emit('ready')
     await expect(pending).resolves.toBeTruthy()
   })
 
-  it('answers keyboard-interactive with an empty list when no password is set', async () => {
+  it('stops the login instead of answering a verification-code prompt', async () => {
     const event = makeEvent()
-    void invokeConnect(event, { host: 'example.com', port: 22, username: 'deploy' })
+    const pending = invokeConnect(event)
+    await new Promise((r) => setImmediate(r))
     const client = fakeSsh.clients.at(-1)
     if (!client) throw new Error('no ssh client created')
     const finish = vi.fn()
-    client.emit('keyboard-interactive', '', '', '', ['Password:'], finish)
-    expect(finish).toHaveBeenCalledWith([])
+    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Verification code:', echo: false }], finish)
+    expect(finish).not.toHaveBeenCalled()
+    await expect(pending).rejects.toThrow('verification code')
+    expect(client.end).toHaveBeenCalled()
   })
 
   it('rejects malformed configs', async () => {

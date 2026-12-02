@@ -184,24 +184,24 @@ describe('sftp:connect standalone client', () => {
     const pending = handler('sftp:connect')(event, { ...BASE_CONFIG, password: 'pw' }) as Promise<string>
     const client = lastClientInstance()
     const finish = vi.fn()
-    client.emit('keyboard-interactive', 'n', 'i', 'l', [{ prompt: 'Password:' }, { prompt: 'Verification:' }], finish)
-    expect(finish).toHaveBeenCalledWith(['pw', 'pw'])
+    client.emit('keyboard-interactive', 'n', 'i', 'l', [{ prompt: 'Password:', echo: false }], finish)
+    expect(finish).toHaveBeenCalledWith(['pw'])
     client.sftp.mockImplementation((cb: (e: Error | null, s: unknown) => void) => cb(null, fakeSftp()))
     client.emit('ready')
     await pending
   })
 
-  it('answers keyboard-interactive with no responses when there is no password', async () => {
+  it('stops instead of answering a password prompt when there is no password', async () => {
     const event = makeEvent()
     const pending = handler('sftp:connect')(event, { ...BASE_CONFIG }) as Promise<string>
     const client = lastClientInstance()
-    const finish = vi.fn()
-    client.emit('keyboard-interactive', 'n', 'i', 'l', [{ prompt: 'Password:' }], finish)
-    expect(finish).toHaveBeenCalledWith([])
     // No password or key: fall back to agent/default-key auth.
     expect(client.connect.mock.calls[0][0].authHandler).toEqual([{ type: 'agent', username: 'u', agent: '/sock' }])
-    client.emit('error', new Error('auth failed'))
-    await expect(pending).rejects.toBeInstanceOf(ConnectionError)
+    const finish = vi.fn()
+    client.emit('keyboard-interactive', 'n', 'i', 'l', [{ prompt: 'Password:' }], finish)
+    expect(finish).not.toHaveBeenCalled()
+    await expect(pending).rejects.toThrow('none is saved for this connection')
+    expect(client.end).toHaveBeenCalled()
   })
 
   it('routes through a jump host and passes the socket to connect', async () => {
