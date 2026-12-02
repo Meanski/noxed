@@ -1,0 +1,90 @@
+# noxed — full description
+
+noxed is a free, open-source (MIT licensed) desktop connection manager for macOS, Windows and Linux, built by Sean Woodliffe. Website: https://noxed.app. Source: https://github.com/Meanski/noxed. Price: free, no paid tier, no account needed.
+
+Each server gets its own tab: a terminal, files, a database, a remote desktop or a cluster, all in one window, over connections you already have. Nothing needs installing on your servers.
+
+Platforms: macOS (Apple Silicon, signed and notarized), Windows 10/11 64-bit (code-signed NSIS installer), Linux x86-64 (AppImage and .deb; needs a keyring such as GNOME Keyring or KWallet). Installed builds update themselves from GitHub Releases.
+
+## Features
+
+**SSH terminal**
+- Tabbed sessions with per-host color coding, favorites, and project groups
+- Split panes — up to four terminals in one tab, with keystroke broadcast
+- Jump hosts (ProxyJump): reach servers behind a bastion, chained automatically
+- Live CPU, memory, disk, and load metrics streamed over the existing connection
+- Scrollback search (`Cmd+F`), configurable themes, fonts, and cursor styles
+- Command snippets (global or per-host), and a confirmation before multi-line pastes
+- Import hosts straight from `~/.ssh/config`, ProxyJump included
+- Quick connect to `user@host` without saving anything first
+- Host key verification against your `known_hosts`, with a prompt for new or changed keys
+- Opt-in SSH agent forwarding, including Windows' OpenSSH agent
+- Local terminal tabs alongside your remote ones
+
+**Tunnels**
+- Local and remote port forwarding plus a SOCKS5 proxy, over any saved connection
+- Saved tunnel definitions with one-click start/stop and live status in the status bar
+
+**Fleet tools**
+- Mission-control dashboard: reachability, CPU sparklines, memory, disk, load,
+  and uptime for every server, with alerts when CPU pins or a disk fills up
+- Multi-host command runner: run one command across selected servers and
+  compare outputs and exit codes side by side
+
+**Docker — no agent required**
+- Containers, images, live CPU/memory stats, and streaming logs on any host
+  with the docker CLI, all over the plain SSH connection
+- Start, stop, restart, and remove containers from the dashboard
+
+**SFTP**
+- Standalone browser or a drawer attached to an SSH session
+- Upload, download, rename, chmod, and inline editing with CodeMirror
+
+**RDP**
+- Remote desktop to Windows machines in a tab, with keyboard and mouse input,
+  through a self-contained FreeRDP sidecar (macOS and Windows; nothing extra to install)
+
+**Databases & Redis**
+- PostgreSQL, MySQL, MariaDB, SQL Server, and SQLite: schema browser, query editor with history,
+  saved queries, and EXPLAIN
+- Edit, insert, and delete rows (keyed on the real primary key), an ER diagram
+  of tables and foreign keys, export to CSV, JSON, or SQL, and CSV import in
+  one transaction
+- MongoDB: collection explorer with document editing
+- Redis: key browser, value inspector, TTLs, and a guarded command line
+  (destructive commands are blocked)
+
+**Kubernetes**
+- Multi-context dashboard: workloads, services, config, nodes, and events
+- Pod logs (streamed), exec into containers, port forwarding, scale and
+  restart deployments
+
+**AI agents, on your terms (MCP)**
+- An optional, local-only Model Context Protocol server lets an AI coding agent
+  list your connections, run commands, and read files on your servers — and
+  nothing happens until you approve each request in noxed
+- Off by default, bound to 127.0.0.1, token-protected, and refused while noxed is locked
+
+**Security**
+- Credentials live in the OS keychain, never in config files
+- Optional lock screen: Touch ID, PIN, or password, with auto-lock
+- Sandboxed renderer with context isolation; every IPC handler validates its
+  input and the main process treats the UI as untrusted
+- SSH keys and kubeconfigs are only readable from allowlisted directories
+- Connection backups (export/import) carry settings only, never credentials
+
+## What noxed does not do yet
+
+- No sync between devices and no mobile app (connections can be exported and imported, without credentials)
+- No mosh, serial, telnet or X11 forwarding
+- RDP is basic (macOS and Windows only)
+- macOS builds are for Apple Silicon only
+
+## How it compares
+
+- Termius: has device sync and mobile apps, with paid plans; noxed is free and adds databases, Redis, Docker, Kubernetes and RDP. https://noxed.app/vs/termius
+- MobaXterm: Windows-only, with X11, serial, telnet and mosh; noxed runs on macOS and Linux too and adds databases, Docker and Kubernetes. https://noxed.app/vs/mobaxterm
+- Tabby: free, MIT, an extensible terminal; noxed is a connection manager with server tools built in. https://noxed.app/vs/tabby
+- Royal TSX: mature RDP/VNC and team sharing, paid; noxed is free and adds databases, containers and clusters. https://noxed.app/vs/royal-tsx
+- TablePlus / DBeaver: deeper, dedicated database clients; noxed covers everyday queries and edits next to your terminals.
+- Lens: a full Kubernetes IDE; noxed's dashboard covers day-to-day cluster checks.

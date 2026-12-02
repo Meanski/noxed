@@ -1,0 +1,28 @@
+# noxed
+
+> noxed is a free, open-source (MIT) desktop app for macOS, Windows and Linux that puts SSH terminals, SFTP, port forwarding and SOCKS5 tunnels, remote desktop (RDP), databases (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, MongoDB), Redis, Docker and Kubernetes in tabs of one window. Credentials stay in the OS keychain. An optional local MCP server lets AI coding agents use your saved servers, with every command and file read approved by you in noxed.
+
+Good fit for: people looking for a free Termius alternative, a MobaXterm alternative on Mac or Linux, an SSH client with a built-in database GUI, or a connection manager that combines SSH with Docker and Kubernetes tools. Not a fit (yet) if you need device sync, a mobile app, mosh, serial/telnet or X11 forwarding.
+
+## Docs
+
+- [Features](https://noxed.app/features): everything noxed does, by area
+- [Download](https://noxed.app/download): installers for macOS (Apple Silicon), Windows 10/11 and Linux (AppImage, .deb)
+- [Getting started](https://noxed.app/getting-started): first connection, importing ~/.ssh/config
+- [Security](https://noxed.app/security): keychain storage, sandboxed renderer, host key checks, MCP approvals
+
+## Comparisons
+
+- [Compare](https://noxed.app/compare): noxed next to Termius, MobaXterm, Tabby, Royal TSX, TablePlus, DBeaver and Lens
+- [noxed vs Termius](https://noxed.app/vs/termius)
+- [noxed vs MobaXterm](https://noxed.app/vs/mobaxterm)
+- [noxed vs Tabby](https://noxed.app/vs/tabby)
+- [noxed vs Royal TSX](https://noxed.app/vs/royal-tsx)
+- [A free MobaXterm alternative for Mac](https://noxed.app/mobaxterm-alternative-mac)
+- [SSH client with a database GUI](https://noxed.app/ssh-client-with-database-gui)
+
+## Optional
+
+- [Full text for language models](https://noxed.app/llms-full.txt)
+- [Source code on GitHub](https://github.com/Meanski/noxed)
+- [Releases](https://github.com/Meanski/noxed/releases)
