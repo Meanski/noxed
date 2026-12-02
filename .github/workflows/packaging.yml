@@ -26,7 +26,9 @@ jobs:
           Invoke-RestMethod get.scoop.sh -OutFile install-scoop.ps1
           .\install-scoop.ps1 -RunAsAdmin
           $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
-          scoop install ./bucket/noxed.json
+          # A relative path reads as "<bucket>/<app>"; give scoop the full path.
+          scoop install "$PWD\bucket\noxed.json"
+          if ($LASTEXITCODE) { throw "scoop install failed" }
           $exe = "$env:USERPROFILE\scoop\apps\noxed\current\noxed.exe"
           if (-not (Test-Path $exe)) { throw "noxed.exe not installed" }
           $sig = Get-AuthenticodeSignature $exe
@@ -35,6 +37,7 @@ jobs:
           Get-ChildItem "$env:USERPROFILE\scoop\apps\noxed\current" | Select-Object -First 15 Name
 
       - name: Validate winget manifests
+        if: always()
         shell: pwsh
         run: |
           winget validate --manifest packaging/winget/Meanski.noxed
