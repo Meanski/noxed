@@ -6,7 +6,7 @@ import '@xterm/xterm/css/xterm.css'
 import { useAppStore, Tab, selectSession } from '../../store'
 import { sshConnectRequest } from '../../lib/sshCredentials'
 import { checkResourceAlerts } from '../../lib/metricsAlerts'
-import SnippetRunner, { Snippet, SnippetScope } from './SnippetRunner'
+import SnippetRunner from './SnippetRunner'
 import TerminalSearchBar from './TerminalSearchBar'
 import HostHeader from './HostHeader'
 import DisconnectedOverlay from './DisconnectedOverlay'
@@ -19,66 +19,19 @@ import { usePasteGuard } from './usePasteGuard'
 import { useSessionRecording } from './useSessionRecording'
 import PasteConfirmModal from './PasteConfirmModal'
 import FilesDrawer from '../SFTP/FilesDrawer'
+import TerminalDebugOverlay, { type TerminalDebugState } from './TerminalDebugOverlay'
+import { useSnippets } from './useSnippets'
+import { useConnectedElapsed } from './useConnectedElapsed'
+import { useTerminalShortcuts } from './useTerminalShortcuts'
+import {
+  MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS, MAX_TERMINAL_ROWS,
+  hasMeasurableSize, getTerminalCellSize, getTerminalScrollbarWidth, getWheelLineDelta,
+} from './terminalGeometry'
 
 type Metrics = LiveMetrics
 
-interface TerminalDebugState {
-  bufferType: string
-  baseY: number
-  viewportY: number
-  length: number
-  rows: number
-  cols: number
-  lastWheelDelta: number | null
-  wheelEvents: number
-}
-
 interface Props {
   tab: Tab
-}
-
-const MIN_TERMINAL_WIDTH = 20
-const MIN_TERMINAL_HEIGHT = 20
-const MIN_TERMINAL_COLS = 2
-const MIN_TERMINAL_ROWS = 1
-const MAX_TERMINAL_ROWS = 300
-const PIXELS_PER_WHEEL_LINE = 18
-
-function hasMeasurableSize(element: HTMLElement): boolean {
-  const rect = element.getBoundingClientRect()
-  return rect.width >= MIN_TERMINAL_WIDTH && rect.height >= MIN_TERMINAL_HEIGHT
-}
-
-interface TerminalCoreShape {
-  _core?: {
-    _renderService?: {
-      dimensions?: {
-        css?: {
-          cell?: {
-            width?: unknown
-            height?: unknown
-          }
-        }
-      }
-    }
-    viewport?: {
-      scrollBarWidth?: unknown
-    }
-  }
-}
-
-function getTerminalCellSize(term: Terminal): { width: number; height: number } | null {
-  const core = (term as unknown as TerminalCoreShape)._core
-  const cell = core?._renderService?.dimensions?.css?.cell
-  const width = typeof cell?.width === 'number' && Number.isFinite(cell.width) ? cell.width : 0
-  const height = typeof cell?.height === 'number' && Number.isFinite(cell.height) ? cell.height : 0
-  if (width <= 0 || height <= 0) return null
-  return { width, height }
-}
-
-function getTerminalScrollbarWidth(term: Terminal): number {
-  const value = (term as unknown as TerminalCoreShape)._core?.viewport?.scrollBarWidth
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
 export default function TerminalView({ tab }: Props) {
@@ -93,14 +46,11 @@ export default function TerminalView({ tab }: Props) {
   const setServerMetrics = useAppStore((s) => s.setServerMetrics)
   const addNotification = useAppStore((s) => s.addNotification)
   const [connecting, setConnecting] = useState(false)
-  const [elapsed, setElapsed] = useState('')
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [cpuHistory, setCpuHistory] = useState<number[]>([])
   const [cooldown, setCooldown] = useState(0)
   const [snippetsOpen, setSnippetsOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [globalSnippets, setGlobalSnippets] = useState<Snippet[]>([])
-  const [hostSnippets, setHostSnippets] = useState<Snippet[]>([])
   const [debugOpen, setDebugOpen] = useState(false)
   const [debugState, setDebugState] = useState<TerminalDebugState | null>(null)
   const failCountRef = useRef(0)
@@ -119,6 +69,8 @@ export default function TerminalView({ tab }: Props) {
   const sessionRecording = useSessionRecording(tab.status === 'connected' ? tab.streamId ?? null : null)
 
   const session = useAppStore(selectSession(tab.sessionId))
+  const elapsed = useConnectedElapsed(tab.status, tab.connectedAt)
+  const { globalSnippets, hostSnippets, saveSnippet, deleteSnippet } = useSnippets(session?.host)
 
   // Split panes render under their parent tab; visibility and keyboard
   // shortcuts follow the parent's active state plus pane focus.
@@ -184,41 +136,6 @@ export default function TerminalView({ tab }: Props) {
     return unsub
   }, [tab.id])
 
-  useEffect(() => {
-    window.api.settings.get().then((s: any) => {
-      if (s?.['snippets:global']) setGlobalSnippets(s['snippets:global'].map((sn: Snippet) => ({ ...sn, scope: sn.scope || 'global' })))
-      if (session && s?.[`snippets:${session.host}`]) setHostSnippets(s[`snippets:${session.host}`].map((sn: Snippet) => ({ ...sn, scope: sn.scope || 'host' })))
-    }).catch((err: any) => {
-      console.error('[snippets] failed to load:', err?.message ?? err)
-    })
-  }, [session?.host])
-
-  function saveSnippet(snippet: Snippet) {
-    const onError = (err: any) => console.error('[snippets] save failed:', err?.message ?? err)
-    if (snippet.scope === 'global') {
-      const next = [...globalSnippets, snippet]
-      setGlobalSnippets(next)
-      window.api.settings.set('snippets:global', next).catch(onError)
-    } else {
-      const next = [...hostSnippets, snippet]
-      setHostSnippets(next)
-      if (session) window.api.settings.set(`snippets:${session.host}`, next).catch(onError)
-    }
-  }
-
-  function deleteSnippet(id: string, scope: SnippetScope) {
-    const onError = (err: any) => console.error('[snippets] delete failed:', err?.message ?? err)
-    if (scope === 'global') {
-      const next = globalSnippets.filter(s => s.id !== id)
-      setGlobalSnippets(next)
-      window.api.settings.set('snippets:global', next).catch(onError)
-    } else {
-      const next = hostSnippets.filter(s => s.id !== id)
-      setHostSnippets(next)
-      if (session) window.api.settings.set(`snippets:${session.host}`, next).catch(onError)
-    }
-  }
-
   function runSnippetCommand(cmd: string) {
     if (cmd && streamIdRef.current) window.api.ssh.send(streamIdRef.current, cmd)
   }
@@ -270,12 +187,6 @@ export default function TerminalView({ tab }: Props) {
     pendingFitFramesRef.current.forEach((frame) => window.cancelAnimationFrame(frame))
     pendingFitTimersRef.current = []
     pendingFitFramesRef.current = []
-  }
-
-  function getWheelLineDelta(event: WheelEvent, term: Terminal): number {
-    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY
-    if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) return event.deltaY * term.rows
-    return event.deltaY / PIXELS_PER_WHEEL_LINE
   }
 
   function handleTerminalWheel(event: WheelEvent, term: Terminal): boolean {
@@ -390,26 +301,10 @@ export default function TerminalView({ tab }: Props) {
     return () => window.clearInterval(id)
   }, [debugOpen])
 
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (!isKeyTarget || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key.toLowerCase() !== 'd') return
-      event.preventDefault()
-      setDebugOpen(open => !open)
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [isKeyTarget])
-
-  // Cmd+F opens scrollback search for the focused terminal
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (!isKeyTarget || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'f') return
-      event.preventDefault()
-      setSearchOpen(true)
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [isKeyTarget])
+  useTerminalShortcuts(isKeyTarget, {
+    onToggleDebug: () => setDebugOpen(open => !open),
+    onOpenSearch: () => setSearchOpen(true),
+  })
 
   function closeSearch() {
     setSearchOpen(false)
@@ -478,20 +373,6 @@ export default function TerminalView({ tab }: Props) {
     })
     return () => { d1.dispose(); d2.dispose() }
   }, [])
-
-  // Elapsed timer
-  useEffect(() => {
-    if (tab.status !== 'connected' || !tab.connectedAt) return
-    const tick = () => {
-      const secs = Math.floor((Date.now() - tab.connectedAt!) / 1000)
-      if (secs < 60) setElapsed(`${secs}s`)
-      else if (secs < 3600) setElapsed(`${Math.floor(secs / 60)}m`)
-      else setElapsed(`${Math.floor(secs / 3600)}h`)
-    }
-    tick()
-    const id = setInterval(tick, 10000)
-    return () => clearInterval(id)
-  }, [tab.status, tab.connectedAt])
 
   // Metrics handled by sshDispatch singleton (registered on connect)
 
@@ -593,17 +474,7 @@ export default function TerminalView({ tab }: Props) {
         )}
       </div>
 
-      {debugOpen && debugState && (
-        <div
-          className="absolute right-3 bottom-3 z-50 rounded-md px-3 py-2 font-mono text-[10px] leading-relaxed shadow-xl"
-          style={{ background: 'rgba(0,0,0,0.86)', color: '#e5e7eb', border: '1px solid rgba(255,255,255,0.14)' }}
-        >
-          <div>buffer {debugState.bufferType}</div>
-          <div>baseY {debugState.baseY} viewportY {debugState.viewportY} length {debugState.length}</div>
-          <div>size {debugState.cols}x{debugState.rows}</div>
-          <div>wheel {debugState.wheelEvents} delta {debugState.lastWheelDelta ?? 'none'}</div>
-        </div>
-      )}
+      {debugOpen && debugState && <TerminalDebugOverlay state={debugState} />}
 
       {tab.status === 'error' && (
         <DisconnectedOverlay
