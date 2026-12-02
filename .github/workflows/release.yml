@@ -139,9 +139,13 @@ jobs:
 
       # electron-builder signs every file through build/sign-windows.js before
       # it writes latest.yml, so the updater's hashes match the signed installer.
+      # The RDP sidecar goes in as an extra resource, which electron-builder
+      # copies without signing, so it's signed here first; the hook then
+      # leaves the already-signed copy alone.
       - name: Build installers (Windows, signed)
         if: runner.os == 'Windows'
         run: |
+          node -e "require('./build/sign-windows.js').default({ path: 'native/rdp-spike/rdp-sidecar.exe' }).catch(e => { console.error(e.message); process.exit(1) })"
           npm run build
           npx electron-builder --publish never
         env:
