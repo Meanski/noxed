@@ -31,10 +31,17 @@ function signature(file) {
     '$s = Get-AuthenticodeSignature -LiteralPath $env:SIGN_FILE; ' +
     '[pscustomobject]@{ status = "$($s.Status)"; thumbprint = $s.SignerCertificate.Thumbprint; ' +
     'timestamped = [bool]$s.TimeStamperCertificate } | ConvertTo-Json -Compress'
-  const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, SIGN_FILE: file },
-    encoding: 'utf8',
-  })
+  // PowerShell 7 (pwsh) first: started from a pwsh CI step, Windows PowerShell
+  // 5 inherits pwsh's PSModulePath and can't load Get-AuthenticodeSignature.
+  const env = { ...process.env, SIGN_FILE: file }
+  let out
+  try {
+    out = execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { env, encoding: 'utf8' })
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
+    const legacy = 'Import-Module Microsoft.PowerShell.Security; ' + script
+    out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', legacy], { env, encoding: 'utf8' })
+  }
   return JSON.parse(out)
 }
 
@@ -51,10 +58,15 @@ function signFile(file) {
   try {
     for (let attempt = 1; ; attempt++) {
       let failure = null
-      try {
-        execFileSync(process.env.SSIGN_EXE, [work], { stdio: 'inherit' })
-      } catch (err) {
-        failure = err.message
+      // A retry after a sign that went through but didn't verify would make
+      // ssign refuse the file ("already has a signature"); check it first.
+      const before = attempt > 1 ? signature(work) : null
+      if (!before || before.status !== 'Valid') {
+        try {
+          execFileSync(process.env.SSIGN_EXE, [work], { stdio: 'inherit' })
+        } catch (err) {
+          failure = err.message
+        }
       }
       const sig = signature(work)
       if (!failure && sig.status === 'Valid' && sig.timestamped) {
