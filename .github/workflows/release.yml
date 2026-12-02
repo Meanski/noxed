@@ -95,11 +95,10 @@ jobs:
           echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$HOME/private_keys/AuthKey.p8"
           echo "APPLE_API_KEY=$HOME/private_keys/AuthKey.p8" >> "$GITHUB_ENV"
 
-      # Two build steps: the macOS one carries the Developer ID + notarization
-      # env; the Windows/Linux one must NOT define CSC_LINK at all, because
+      # The macOS build carries the Developer ID + notarization env. The
+      # Windows/Linux builds must NOT define CSC_LINK at all, because
       # electron-builder treats an empty-but-defined CSC_LINK as a file path and
-      # fails ("Env WIN_CSC_LINK is not correct"). Windows is signed afterwards
-      # via SSL.com; Linux stays unsigned.
+      # fails ("Env WIN_CSC_LINK is not correct"). Linux stays unsigned.
       - name: Build installers (macOS, signed + notarized)
         if: runner.os == 'macOS'
         run: |
@@ -113,72 +112,66 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
-      - name: Build installers (Windows/Linux)
-        if: runner.os != 'macOS'
+      - name: Build installers (Linux, unsigned)
+        if: runner.os == 'Linux'
         run: |
           npm run build
           npx electron-builder --publish never
         env:
-          # No code signing here. Windows is signed below via SSL.com; Linux is
-          # unsigned. Must stay false and leave CSC_LINK undefined.
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
-      - name: Set up Java (for CodeSignTool)
-        if: runner.os == 'Windows'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Sign Windows installer with SSL.com eSigner
+      # ssign (github.com/Le-Syl21/ssign, MIT) signs with the Certum Open Source
+      # Code Signing certificate in SimplySign's cloud. Pinned by the release
+      # zip's SHA-256, so a changed download never sees the account's seed.
+      - name: Fetch ssign (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SSL_USERNAME: ${{ secrets.SSL_USERNAME }}
-          SSL_PASSWORD: ${{ secrets.SSL_PASSWORD }}
-          SSL_CREDENTIAL_ID: ${{ secrets.SSL_CREDENTIAL_ID }}
-          SSL_TOTP_SECRET: ${{ secrets.SSL_TOTP_SECRET }}
         run: |
-          # Authenticate the API call so we don't hit the 60/hr unauthenticated
-          # rate limit on shared runner IPs.
-          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN" }
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/SSLcom/CodeSignTool/releases/latest" -Headers $headers
-          $asset = $release.assets | Where-Object { $_.name -like "*windows*.zip" } | Select-Object -First 1
-          if (-not $asset) { throw "Could not find a Windows CodeSignTool asset in the latest SSL.com release" }
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile CodeSignTool.zip
-          Expand-Archive -Path CodeSignTool.zip -DestinationPath CodeSignTool
+          $version = "0.1.11"
+          $expected = "3dacba75082d2949bae332f6dfac342843a85838db75deba9721b40b43fe73f0"
+          $zip = Join-Path $env:RUNNER_TEMP "ssign.zip"
+          Invoke-WebRequest "https://github.com/Le-Syl21/ssign/releases/download/v$version/ssign-windows-x86_64.zip" -OutFile $zip -UseBasicParsing
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $expected) { throw "ssign download has SHA-256 $got, expected $expected" }
+          $dir = Join-Path $env:RUNNER_TEMP ("ssign-" + [guid]::NewGuid())
+          Expand-Archive $zip -DestinationPath $dir
+          "SSIGN_EXE=$(Join-Path $dir 'ssign.exe')" >> $env:GITHUB_ENV
 
-          # The SSL.com zip is built on macOS and ships a __MACOSX resource-fork
-          # folder, so don't assume the first directory is the tool. Find the
-          # real CodeSignTool.bat by name and run it from its own dir so the
-          # relative jar/ and conf/ lookups resolve.
-          $batFile = Get-ChildItem -Path CodeSignTool -Recurse -Filter CodeSignTool.bat |
-            Where-Object { $_.FullName -notmatch '__MACOSX' } | Select-Object -First 1
-          if (-not $batFile) { throw "CodeSignTool.bat not found after extraction" }
-          $toolHome = $batFile.Directory.FullName
+      # electron-builder signs every file through build/sign-windows.js before
+      # it writes latest.yml, so the updater's hashes match the signed installer.
+      - name: Build installers (Windows, signed)
+        if: runner.os == 'Windows'
+        run: |
+          npm run build
+          npx electron-builder --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          NOXED_SIGN: 'true'
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
 
-          $signedDir = Join-Path (Get-Location).Path "dist\signed"
-          New-Item -ItemType Directory -Force -Path $signedDir | Out-Null
-
-          $exes = Get-ChildItem -Path dist -Filter *.exe
-          if (-not $exes) { throw "No .exe found in dist to sign" }
-
-          Push-Location $toolHome
-          try {
-            $exes | ForEach-Object {
-              & $batFile.FullName sign `
-                -username="$env:SSL_USERNAME" `
-                -password="$env:SSL_PASSWORD" `
-                -credential_id="$env:SSL_CREDENTIAL_ID" `
-                -totp_secret="$env:SSL_TOTP_SECRET" `
-                -input_file_path="$($_.FullName)" `
-                -output_dir_path="$signedDir"
-              if ($LASTEXITCODE -ne 0) { throw "CodeSignTool failed signing $($_.Name)" }
-              Copy-Item -Path (Join-Path $signedDir $_.Name) -Destination $_.FullName -Force
+      # A release must never go out unsigned, or signed by anyone else: check
+      # what was built rather than trusting each signing step.
+      - name: Check signatures (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $thumbprint = "DA2740E54A26C220E04E264FEEAAED40F8E13DD1"
+          $files = @(Get-ChildItem dist/*.exe) + @(Get-Item dist/win-unpacked/noxed.exe, dist/win-unpacked/resources/rdp-sidecar.exe)
+          if ($files.Count -lt 3) { throw "expected the installer, noxed.exe and rdp-sidecar.exe" }
+          # Bundled helpers (node-pty's) are signed too; list them for the record.
+          Get-ChildItem dist/win-unpacked/resources -Recurse -Filter *.exe | ForEach-Object {
+            "{0}: {1}" -f $_.FullName.Substring((Get-Location).Path.Length + 1), (Get-AuthenticodeSignature $_.FullName).Status
+          }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne "Valid" -or -not $sig.TimeStamperCertificate) {
+              throw "$($f.Name): signature $($sig.Status)$(if (-not $sig.TimeStamperCertificate) { ', no timestamp' })"
             }
-          } finally {
-            Pop-Location
+            if ($sig.SignerCertificate.Thumbprint -ne $thumbprint) {
+              throw "$($f.Name) is signed with certificate $($sig.SignerCertificate.Thumbprint), not the project's $thumbprint"
+            }
+            "{0}: signed with {1}, timestamped {2}" -f $f.Name, $thumbprint, $sig.TimeStamperCertificate.Subject
           }
 
       # Expose installers on every run so a workflow_dispatch on a branch can be
@@ -198,11 +191,6 @@ jobs:
 
       # The latest*.yml manifests and .blockmap files are what electron-updater
       # reads to detect and download updates — they must ship with the binaries.
-      # NOTE (Windows): latest.yml is generated by electron-builder *before* the
-      # SSL.com re-signing step above changes the .exe, so its sha512/size no
-      # longer match the signed installer and Windows auto-update will fail the
-      # integrity check. macOS/Linux are unaffected (their artifacts are final
-      # at build time). Fix later by regenerating latest.yml after signing.
       # Publish only from a real tag push; a manual dispatch (even on a tag ref)
       # just builds and uploads run artifacts.
       - name: Attach artifacts to release
