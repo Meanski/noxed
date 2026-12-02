@@ -12,10 +12,9 @@ import {
   defaultAuthMethods,
   agentForwardOptions,
   localAgent,
-  openJumpSocket,
   ManagedSshConnection,
 } from './sshClients'
-import { acquireSessionClient, validateSshSessionId } from './sshPool'
+import { openJumpThroughShared, openOnSharedConnection, validateSshSessionId } from './sshPool'
 import { METRICS_COMMAND, parseMetricsOutput, RemoteMetrics, CpuStatSample } from './metrics'
 
 export { SSH_CONNECT_DEFAULTS, sshConnectOptions, parseKeepaliveIntervalMs } from './sshClients'
@@ -214,47 +213,45 @@ export function disposeSshStreamsForSender(senderId: number): void {
   }
 }
 
-// Opens the interactive shell on a connected client and wires its stream
-// events through to the renderer. `release` is called exactly once, when the
-// shell can't open or once it closes.
-function openShell(client: Client, sender: WebContents, release: () => void): Promise<string> {
-  const streamId = randomUUID()
+function requestShell(client: Client): Promise<ClientChannel> {
   return new Promise((resolve, reject) => {
     client.shell({ term: 'xterm-256color' }, (err, stream) => {
-      if (err) {
-        release()
-        reject(new ConnectionError(toMessage(err)))
-        return
-      }
-      // The client closing ends the shell too; listen for both so the
-      // renderer always hears about it, and stop listening to a shared
-      // client once this shell is gone.
-      const onClosed = () => {
-        stopMetrics(streamId)
-        sendClosed(streamId)
-        if (streams.get(streamId)?.stream !== stream) return
-        streams.delete(streamId)
-        letGo()
-      }
-      const letGo = () => {
-        client.off('close', onClosed)
-        release()
-      }
-      streams.set(streamId, { client, stream, sender, release: letGo })
-
-      stream.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
-      stream.stderr.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
-      stream.on('close', onClosed)
-      client.on('close', onClosed)
-
-      resolve(streamId)
+      if (err) reject(new ConnectionError(toMessage(err), { cause: err }))
+      else resolve(stream)
     })
   })
 }
 
+// Wires an open shell's events through to the renderer. `release` is called
+// exactly once, when the shell or its client closes or it is disposed.
+function attachShell(client: Client, stream: ClientChannel, sender: WebContents, release: () => void): string {
+  const streamId = randomUUID()
+  // The client closing ends the shell too; listen for both so the renderer
+  // always hears about it, and stop listening to a shared client once this
+  // shell is gone.
+  const onClosed = () => {
+    stopMetrics(streamId)
+    sendClosed(streamId)
+    if (streams.get(streamId)?.stream !== stream) return
+    streams.delete(streamId)
+    letGo()
+  }
+  const letGo = () => {
+    client.off('close', onClosed)
+    release()
+  }
+  streams.set(streamId, { client, stream, sender, release: letGo })
+
+  stream.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
+  stream.stderr.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
+  stream.on('close', onClosed)
+  client.on('close', onClosed)
+  return streamId
+}
+
 async function connectSharedShell(sessionId: string, sender: WebContents): Promise<string> {
-  const conn = await acquireSessionClient(sessionId)
-  return openShell(conn.client, sender, conn.dispose)
+  const { lease, channel } = await openOnSharedConnection(sessionId, requestShell)
+  return attachShell(lease.client, channel, sender, lease.dispose)
 }
 
 async function connectDedicatedShell(config: SshConnectConfig, sender: WebContents): Promise<string> {
@@ -263,13 +260,7 @@ async function connectDedicatedShell(config: SshConnectConfig, sender: WebConten
   let upstream: ManagedSshConnection | undefined
   let sock: ClientChannel | undefined
   if (config.jumpHostId) {
-    upstream = await acquireSessionClient(config.jumpHostId)
-    try {
-      sock = await openJumpSocket(upstream.client, config.host, config.port)
-    } catch (err) {
-      upstream.dispose()
-      throw err
-    }
+    ;({ upstream, sock } = await openJumpThroughShared(config.jumpHostId, config.host, config.port))
   }
 
   const client = new Client()
@@ -326,7 +317,11 @@ async function connectDedicatedShell(config: SshConnectConfig, sender: WebConten
     release()
     throw err
   })
-  return openShell(client, sender, release)
+  const stream = await requestShell(client).catch((err: unknown) => {
+    release()
+    throw err
+  })
+  return attachShell(client, stream, sender, release)
 }
 
 export function registerSshHandlers(): void {

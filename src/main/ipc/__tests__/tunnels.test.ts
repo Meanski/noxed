@@ -25,7 +25,7 @@ vi.mock('../sshClients', () => ({
   connectSessionClient: vi.fn(),
 }))
 vi.mock('../sshPool', () => ({
-  acquireSessionClient: vi.fn(),
+  openJumpThroughShared: vi.fn(),
 }))
 vi.mock('../sessions', () => ({
   getSessionById: vi.fn(() => ({ id: 's1', label: 'server' })),
@@ -34,7 +34,7 @@ vi.mock('../sessions', () => ({
 import { ipcMain } from 'electron'
 import { createServer, connect as netConnect } from 'node:net'
 import { connectSessionClient } from '../sshClients'
-import { acquireSessionClient } from '../sshPool'
+import { openJumpThroughShared } from '../sshPool'
 import { getSessionById } from '../sessions'
 import { registerTunnelHandlers, disposeAllTunnels, listTunnels, TunnelDef } from '../tunnels'
 import { ValidationError, NotFoundError } from '../errors'
@@ -212,7 +212,7 @@ describe('local forward', () => {
 
   it('keeps its own connection but reaches it through the shared jump-host connections', async () => {
     const { def } = await saveAndStart(LOCAL_DEF)
-    expect(connectSessionClient).toHaveBeenCalledWith(def.sessionId, acquireSessionClient)
+    expect(connectSessionClient).toHaveBeenCalledWith(def.sessionId, openJumpThroughShared)
   })
 })
 

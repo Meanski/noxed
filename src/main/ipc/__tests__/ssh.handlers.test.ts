@@ -103,13 +103,37 @@ vi.mock('../sshClients', async (importOriginal) => {
   }
 })
 
-vi.mock('../sshPool', () => ({
-  acquireSessionClient: vi.fn(),
-  validateSshSessionId: vi.fn((id: unknown) => {
-    if (id !== 'saved-1') throw new Error('Connection not found')
-    return id
-  }),
-}))
+
+// Stands in for the pool: one lease per open, released if the open fails.
+const sharedOpen = vi.hoisted(() => (acquire: (id: string) => Promise<{ client: unknown; dispose: () => void }>) =>
+  async (id: string, open: (client: never) => Promise<unknown>) => {
+    const lease = await acquire(id)
+    try {
+      return { lease, channel: await open(lease.client as never) }
+    } catch (err) {
+      lease.dispose()
+      throw err
+    }
+  })
+vi.mock('../sshPool', async (importOriginal) => {
+  const { isChannelRefused } = await importOriginal<typeof import('../sshPool')>()
+  const { openJumpSocket } = await import('../sshClients')
+  const acquireSessionClient = vi.fn()
+  const openOnSharedConnection = vi.fn(sharedOpen(acquireSessionClient))
+  return {
+    acquireSessionClient,
+    isChannelRefused,
+    openOnSharedConnection,
+    openJumpThroughShared: vi.fn(async (id: string, host: string, port: number) => {
+      const { lease, channel } = await openOnSharedConnection(id, (client: never) => openJumpSocket(client, host, port))
+      return { upstream: lease, sock: channel }
+    }),
+    validateSshSessionId: vi.fn((id: unknown) => {
+      if (id !== 'saved-1') throw new Error('Connection not found')
+      return id
+    }),
+  }
+})
 
 import { registerSshHandlers, getOwnedSshClient, disposeSshStreamsForSender } from '../ssh'
 import { openJumpSocket } from '../sshClients'

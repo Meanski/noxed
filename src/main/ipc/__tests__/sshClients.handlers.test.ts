@@ -393,14 +393,14 @@ describe('connectSessionClient', () => {
   })
 
   it('takes the jump host connection from the given opener and releases it on dispose', async () => {
-    const bastionClient = new Client()
-    const lease = { client: bastionClient, dispose: vi.fn() }
-    const openUpstream = vi.fn(async () => lease)
+    const lease = { client: new Client(), dispose: vi.fn() }
+    const sock = { tunnelTo: 'via-opener' }
+    const openUpstream = vi.fn(async () => ({ upstream: lease, sock: sock as never }))
     vi.mocked(getSessionById).mockImplementation((id: string) => session({ id, jumpHostId: id === 'leaf' ? 'bastion' : undefined }))
 
     const managed = await connectSessionClient('leaf', openUpstream)
-    expect(openUpstream).toHaveBeenCalledWith('bastion')
-    expect(lastClient().connectConfig).toMatchObject({ sock: { tunnelTo: 'web.example.com:22' } })
+    expect(openUpstream).toHaveBeenCalledWith('bastion', 'web.example.com', 22)
+    expect(lastClient().connectConfig).toMatchObject({ sock })
     managed.dispose()
     expect(lease.dispose).toHaveBeenCalledTimes(1)
   })

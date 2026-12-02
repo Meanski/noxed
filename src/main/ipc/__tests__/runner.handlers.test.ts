@@ -19,9 +19,22 @@ vi.mock('electron', () => ({
   },
 }))
 
-vi.mock('../sshPool', () => ({
-  acquireSessionClient: vi.fn(),
-}))
+
+// Stands in for the pool: one lease per open, released if the open fails.
+const sharedOpen = vi.hoisted(() => (acquire: (id: string) => Promise<{ client: unknown; dispose: () => void }>) =>
+  async (id: string, open: (client: never) => Promise<unknown>) => {
+    const lease = await acquire(id)
+    try {
+      return { lease, channel: await open(lease.client as never) }
+    } catch (err) {
+      lease.dispose()
+      throw err
+    }
+  })
+vi.mock('../sshPool', () => {
+  const acquireSessionClient = vi.fn()
+  return { acquireSessionClient, openOnSharedConnection: vi.fn(sharedOpen(acquireSessionClient)) }
+})
 
 vi.mock('../sessions', () => ({
   getSessionById: vi.fn(),
@@ -171,6 +184,7 @@ describe('runner:run execution', () => {
 
     const stream = makeStream()
     conn.execCalls[0].cb(null, stream)
+    await flush()
     stream.emit('data', Buffer.from('load average'))
     stream.stderr.emit('data', Buffer.from('a warning'))
 
@@ -193,10 +207,12 @@ describe('runner:run execution', () => {
 
     const streamA = makeStream()
     conns[0].execCalls[0].cb(null, streamA)
+    await flush()
     streamA.emit('close', 0)
 
     const streamB = makeStream()
     conns[1].execCalls[0].cb(null, streamB)
+    await flush()
     streamB.emit('error', new Error('broken pipe'))
 
     expect(event.sender.send).toHaveBeenCalledWith('runner:done', runId, 's1', 0, null)
@@ -222,6 +238,7 @@ describe('runner:run execution', () => {
     await flush()
 
     conn.execCalls[0].cb(new Error('exec rejected by server'))
+    await flush()
     expect(event.sender.send).toHaveBeenCalledWith('runner:done', runId, 's1', null, 'exec rejected by server')
     expect(conn.dispose).toHaveBeenCalled()
   })
@@ -236,6 +253,7 @@ describe('runner:run execution', () => {
 
     const stream = makeStream()
     conn.execCalls[0].cb(null, stream)
+    await flush()
     await vi.advanceTimersByTimeAsync(120_000)
 
     expect(event.sender.send).toHaveBeenCalledWith('runner:done', runId, 's1', null, 'Timed out after 120s')
@@ -257,6 +275,7 @@ describe('runner:run execution', () => {
 
     const stream = makeStream()
     conn.execCalls[0].cb(null, stream)
+    await flush()
     stream.emit('data', Buffer.alloc(1024 * 1024, 'a'))
     stream.emit('data', Buffer.from('over the limit'))
 
@@ -272,6 +291,7 @@ describe('runner:run execution', () => {
 
     const stream = makeStream()
     conn.execCalls[0].cb(null, stream)
+    await flush()
     event.sender.isDestroyed.mockReturnValue(true)
     stream.emit('data', Buffer.from('too late'))
     stream.emit('close', 0)
@@ -308,6 +328,7 @@ describe('runner:cancel', () => {
 
     const stream = makeStream()
     conn.execCalls[0].cb(null, stream)
+    await flush()
     cancel(event, runId)
     expect(conn.dispose).toHaveBeenCalled()
     expect(stream.close).toHaveBeenCalled()
@@ -331,25 +352,12 @@ describe('runner:cancel', () => {
     cancel(event, runId)
     release(conn)
     await flush()
-
-    expect(conn.dispose).toHaveBeenCalled()
-    expect(conn.execCalls).toHaveLength(0)
-  })
-})
-
-describe('runner on shared connections', () => {
-  it('closes a command channel that opens after the run was cancelled', async () => {
-    const conn = makeConn()
-    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
-    const event = makeEvent()
-    const runId = run(event)
-    await flush()
-
-    cancel(event, runId)
     const stream = makeStream()
     conn.execCalls[0].cb(null, stream)
+    await flush()
+
+    expect(conn.dispose).toHaveBeenCalled()
     expect(stream.close).toHaveBeenCalled()
-    expect(doneCalls(event)).toHaveLength(0)
   })
 })
 
@@ -363,6 +371,8 @@ describe('disposeRunsForSender', () => {
     const theirs = makeEvent()
     run(mine, ['s1'])
     run(theirs, ['s2'])
+    await flush()
+    for (const conn of conns) conn.execCalls[0].cb(null, makeStream())
     await flush()
 
     disposeRunsForSender(mine.sender.id)

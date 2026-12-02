@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 import { getOwnedSshClient, SSH_CONNECT_DEFAULTS, sshConnectOptions } from './ssh'
 import { isInsideHome, isLikelyTextFile, validateHost, validatePort } from './security'
-import { answerPromptsWith, defaultAuthMethods, describeConnectFailure, localAgent, openJumpSocket, ManagedSshConnection } from './sshClients'
-import { acquireSessionClient, validateSshSessionId } from './sshPool'
+import { answerPromptsWith, defaultAuthMethods, describeConnectFailure, localAgent, ManagedSshConnection } from './sshClients'
+import { isChannelRefused, openJumpThroughShared, openOnSharedConnection, validateSshSessionId } from './sshPool'
 import { verifiedHandshake } from './hostKeys'
 
 interface SftpClient {
@@ -130,29 +130,36 @@ function requireClient(event: IpcMainInvokeEvent, rawClientId: unknown): SftpCli
   return entry
 }
 
-function createSftpChannel(client: Client, senderId: number, release: () => void): Promise<string> {
+/** Opens the SFTP subsystem on a connected client. */
+export function requestSftp(client: Client): Promise<SFTPWrapper> {
   return new Promise((resolve, reject) => {
     client.sftp((err, sftp) => {
-      if (err) {
-        release()
-        return reject(new ConnectionError(toMessage(err)))
-      }
-      const clientId = randomUUID()
-      sftpClients.set(clientId, { sftp, senderId, release })
-      resolve(clientId)
+      if (err) reject(new ConnectionError(toMessage(err), { cause: err }))
+      else resolve(sftp)
     })
   })
+}
+
+function registerSftp(sftp: SFTPWrapper, senderId: number, release: () => void): string {
+  const clientId = randomUUID()
+  sftpClients.set(clientId, { sftp, senderId, release })
+  return clientId
 }
 
 async function openSftp(event: IpcMainInvokeEvent, config: SavedSftpRequest | SftpConnectConfig): Promise<string> {
   if (config.streamId) {
     const client = getOwnedSshClient(event, config.streamId)
     if (!client) throw new NotFoundError('SSH stream')
-    return createSftpChannel(client, event.sender.id, () => {})
+    try {
+      return registerSftp(await requestSftp(client), event.sender.id, () => {})
+    } catch (err) {
+      // The terminal's connection is full; a saved session can use another.
+      if (!('sessionId' in config) || !isChannelRefused(err)) throw err
+    }
   }
   if ('sessionId' in config) {
-    const conn = await acquireSessionClient(config.sessionId)
-    return createSftpChannel(conn.client, event.sender.id, conn.dispose)
+    const { lease, channel } = await openOnSharedConnection(config.sessionId, requestSftp)
+    return registerSftp(channel, event.sender.id, lease.dispose)
   }
   return openDedicatedSftp(event, config)
 }
@@ -161,13 +168,7 @@ async function openDedicatedSftp(event: IpcMainInvokeEvent, config: SftpConnectC
   let upstream: ManagedSshConnection | undefined
   let sock: ClientChannel | undefined
   if (config.jumpHostId) {
-    upstream = await acquireSessionClient(config.jumpHostId)
-    try {
-      sock = await openJumpSocket(upstream.client, config.host, config.port)
-    } catch (err) {
-      upstream.dispose()
-      throw err
-    }
+    ;({ upstream, sock } = await openJumpThroughShared(config.jumpHostId, config.host, config.port))
   }
 
   const client = new Client()
@@ -205,7 +206,11 @@ async function openDedicatedSftp(event: IpcMainInvokeEvent, config: SftpConnectC
     release()
     throw err
   })
-  return createSftpChannel(client, event.sender.id, release)
+  const sftp = await requestSftp(client).catch((err: unknown) => {
+    release()
+    throw err
+  })
+  return registerSftp(sftp, event.sender.id, release)
 }
 
 export interface SftpEntry {

@@ -1,4 +1,5 @@
-import { connectSessionClient, ManagedSshConnection } from './sshClients'
+import type { Client, ClientChannel } from 'ssh2'
+import { connectSessionClient, openJumpSocket, ManagedSshConnection } from './sshClients'
 import { getSessionById } from './sessions'
 import { isUnlocked } from './keychain'
 import { AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError, toMessage } from './errors'
@@ -24,6 +25,12 @@ export const RETRY_CAP_MS = 60_000
 export const AUTH_RETRY_HOLD_MS = 5 * 60_000
 /** A connection that drops sooner than this after logging in counts as a failed attempt. */
 export const STABLE_CONNECTION_MS = 30_000
+/**
+ * Servers cap channels per connection (OpenSSH MaxSessions, 10 by default),
+ * and many tabs plus SFTP, metrics and Docker can exceed it. A refused channel
+ * moves to another shared connection to the same host, up to this many.
+ */
+export const MAX_CONNECTIONS_PER_HOST = 4
 
 const SSH_SESSION_TYPES = new Set(['ssh', 'sftp'])
 const MAX_SESSION_ID_LENGTH = 128
@@ -42,6 +49,8 @@ export function validateSshSessionId(rawId: unknown): string {
 }
 
 interface SharedEntry {
+  /** sessionId plus which of the host's connections this is. */
+  key: string
   sessionId: string
   conn: ManagedSshConnection | null
   connecting: Promise<ManagedSshConnection> | null
@@ -61,6 +70,7 @@ interface FailureState {
 }
 
 const entries = new Map<string, SharedEntry>()
+const entryKey = (sessionId: string, index: number) => `${sessionId}#${index}`
 const failures = new Map<string, FailureState>()
 
 function retryDelayMs(attempts: number, error: Error): number {
@@ -100,13 +110,13 @@ function clearIdleTimer(entry: SharedEntry): void {
 function closeEntry(entry: SharedEntry): void {
   clearIdleTimer(entry)
   entry.closing = true
-  if (entries.get(entry.sessionId) === entry) entries.delete(entry.sessionId)
+  if (entries.get(entry.key) === entry) entries.delete(entry.key)
   entry.conn?.dispose()
 }
 
 function onClosed(entry: SharedEntry): void {
   clearIdleTimer(entry)
-  if (entries.get(entry.sessionId) === entry) entries.delete(entry.sessionId)
+  if (entries.get(entry.key) === entry) entries.delete(entry.key)
   if (entry.closing) return
   if (Date.now() - entry.readyAt < STABLE_CONNECTION_MS) {
     recordFailure(entry.sessionId, new ConnectionError('The connection dropped right after logging in'))
@@ -130,14 +140,14 @@ function releaseRef(entry: SharedEntry): void {
 
 async function connectShared(entry: SharedEntry): Promise<ManagedSshConnection> {
   try {
-    const conn = await connectSessionClient(entry.sessionId, acquireSessionClient)
+    const conn = await connectSessionClient(entry.sessionId, openJumpThroughShared)
     entry.conn = conn
     entry.connecting = null
     entry.readyAt = Date.now()
     conn.client.on('close', () => onClosed(entry))
     return conn
   } catch (err) {
-    if (entries.get(entry.sessionId) === entry) entries.delete(entry.sessionId)
+    if (entries.get(entry.key) === entry) entries.delete(entry.key)
     recordFailure(entry.sessionId, err)
     throw err
   }
@@ -147,18 +157,24 @@ async function connectShared(entry: SharedEntry): Promise<ManagedSshConnection> 
  * A lease on the shared connection to a saved session, connecting (and
  * logging in) only if no connection is open or opening. dispose() releases
  * the lease, not the connection; listeners added to `client` must be removed
- * by the caller when it lets go.
+ * by the caller when it lets go. Prefer openOnSharedConnection, which also
+ * copes with a full connection.
  */
-export async function acquireSessionClient(sessionId: string): Promise<ManagedSshConnection> {
+export function acquireSessionClient(sessionId: string): Promise<ManagedSshConnection> {
+  return acquireAt(sessionId, 0)
+}
+
+async function acquireAt(sessionId: string, index: number): Promise<ManagedSshConnection> {
   // A fresh login needs credentials, which the lock already guards; joining
   // an open connection doesn't, so check here to keep a locked app from
   // reaching hosts it has connections to.
   if (!isUnlocked()) throw new AuthError('App is locked — unlock noxed to connect')
-  let entry = entries.get(sessionId)
+  const key = entryKey(sessionId, index)
+  let entry = entries.get(key)
   if (!entry) {
     throwIfBackingOff(sessionId)
-    entry = { sessionId, conn: null, connecting: null, refs: 0, idleTimer: null, readyAt: 0, detached: false, closing: false }
-    entries.set(sessionId, entry)
+    entry = { key, sessionId, conn: null, connecting: null, refs: 0, idleTimer: null, readyAt: 0, detached: false, closing: false }
+    entries.set(key, entry)
     entry.connecting = connectShared(entry)
   }
   const current = entry
@@ -184,18 +200,55 @@ export async function acquireSessionClient(sessionId: string): Promise<ManagedSs
   }
 }
 
+/** True for ssh2's refusal to open a channel because the connection has no room (or the server won't say why). */
+export function isChannelRefused(err: unknown): boolean {
+  for (let e: unknown = err; e instanceof Error; e = e.cause) {
+    const reason = (e as { reason?: unknown }).reason
+    // RFC 4254: 1 administratively prohibited (OpenSSH at MaxSessions), 4 resource shortage
+    if (reason === 1 || reason === 4) return true
+    if (/channel open failure/i.test(e.message) && /open failed|administratively prohibited/i.test(e.message)) return true
+  }
+  return false
+}
+
 /**
- * Forgets a session's failed attempts and stops handing out its connection,
+ * Opens a channel (shell, exec, SFTP, forward) with `open` on the session's
+ * shared connection. If the server refuses the channel because that
+ * connection is full, it tries the host's next shared connection, logging in
+ * once more only when that one isn't open yet. The returned lease belongs to
+ * the connection the channel lives on.
+ */
+export async function openOnSharedConnection<T>(sessionId: string, open: (client: Client) => Promise<T>): Promise<{ lease: ManagedSshConnection; channel: T }> {
+  for (let index = 0; ; index++) {
+    const lease = await acquireAt(sessionId, index)
+    try {
+      return { lease, channel: await open(lease.client) }
+    } catch (err) {
+      lease.dispose()
+      if (!isChannelRefused(err) || index + 1 >= MAX_CONNECTIONS_PER_HOST) throw err
+    }
+  }
+}
+
+/** Reaches `destHost:destPort` through a jump host's shared connection. */
+export async function openJumpThroughShared(jumpHostId: string, destHost: string, destPort: number): Promise<{ upstream: ManagedSshConnection; sock: ClientChannel }> {
+  const { lease, channel } = await openOnSharedConnection(jumpHostId, (client) => openJumpSocket(client, destHost, destPort))
+  return { upstream: lease, sock: channel }
+}
+
+/**
+ * Forgets a session's failed attempts and stops handing out its connections,
  * because its settings or credentials changed. Users of the old connection
  * keep it until they let go.
  */
 export function resetSharedConnection(sessionId: string): void {
   failures.delete(sessionId)
-  const entry = entries.get(sessionId)
-  if (!entry) return
-  entries.delete(sessionId)
-  entry.detached = true
-  if (entry.refs === 0 && entry.conn) closeEntry(entry)
+  for (const entry of [...entries.values()]) {
+    if (entry.sessionId !== sessionId) continue
+    entries.delete(entry.key)
+    entry.detached = true
+    if (entry.refs === 0 && entry.conn) closeEntry(entry)
+  }
 }
 
 export function disposeSharedConnections(): void {

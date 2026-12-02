@@ -17,13 +17,14 @@ vi.mock('electron-store', () => ({
 vi.mock('../sshPool', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../sshPool')>()),
   acquireSessionClient: vi.fn(),
+  openOnSharedConnection: vi.fn(),
 }))
 vi.mock('../sessions', () => ({
   getSessionById: vi.fn((id: string) => (id === 'missing' ? undefined : { id, label: id, host: 'h', port: 22, username: 'u', authType: 'agent', createdAt: 0 })),
 }))
 
 import { ipcMain } from 'electron'
-import { acquireSessionClient } from '../sshPool'
+import { acquireSessionClient, openOnSharedConnection } from '../sshPool'
 import {
   parseJsonLines,
   validateContainerRef,
@@ -320,7 +321,7 @@ describe('docker log streaming', () => {
     const { id, conn, event } = await connectDocker()
     conn.client.exec.mockImplementationOnce((_c: string, cb: (e: Error | null) => void) => cb(new Error('nope')))
     await expect(handler('docker:logsStart')(event, id, 'web-1', 100)).rejects.toBeInstanceOf(ConnectionError)
-    expect(() => handler('docker:logsStart')(event, id, 'bad name', 100)).toThrow(ValidationError)
+    await expect(handler('docker:logsStart')(event, id, 'bad name', 100)).rejects.toBeInstanceOf(ValidationError)
   })
 
   it('stops log streams with ownership checks', async () => {
@@ -343,5 +344,49 @@ describe('docker log streaming', () => {
     handler('docker:disconnect')(event, id)
     expect(streams[0].close).toHaveBeenCalled()
     expect(conn.dispose).toHaveBeenCalled()
+  })
+})
+
+describe('docker on a full shared connection', () => {
+  const refused = () => Object.assign(new Error('(SSH) Channel open failure: open failed'), { reason: 1 })
+
+  it('runs a command on another of the host\'s connections when the first refuses the channel, then lets it go', async () => {
+    const { id, conn, event } = await connectDocker()
+    conn.client.exec.mockImplementation((_c: string, cb: (e: Error | null) => void) => cb(refused()))
+    const overflow = fakeConn()
+    const overflowStreams = execYields(overflow)
+    ;(openOnSharedConnection as Mock).mockImplementationOnce(async (_s: string, open: (c: unknown) => Promise<unknown>) =>
+      ({ lease: overflow, channel: await open(overflow.client) }))
+
+    const pending = handler('docker:containers')(event, id) as Promise<unknown[]>
+    await vi.waitFor(() => expect(overflowStreams).toHaveLength(1))
+    overflowStreams[0].emit('data', Buffer.from('{"ID":"abc"}\n'))
+    overflowStreams[0].emit('close', 0)
+    await expect(pending).resolves.toEqual([{ ID: 'abc' }])
+    expect(openOnSharedConnection).toHaveBeenLastCalledWith('session-1', expect.any(Function))
+    expect(overflow.dispose).toHaveBeenCalledTimes(1)
+    expect(conn.dispose).not.toHaveBeenCalled()
+  })
+
+  it('keeps a log stream\'s extra connection until the stream stops', async () => {
+    const { id, conn, event } = await connectDocker()
+    conn.client.exec.mockImplementation((_c: string, cb: (e: Error | null) => void) => cb(refused()))
+    const overflow = fakeConn()
+    execYields(overflow)
+    ;(openOnSharedConnection as Mock).mockImplementationOnce(async (_s: string, open: (c: unknown) => Promise<unknown>) =>
+      ({ lease: overflow, channel: await open(overflow.client) }))
+
+    const logId = (await handler('docker:logsStart')(event, id, 'web-1', 100)) as string
+    expect(overflow.dispose).not.toHaveBeenCalled()
+    handler('docker:logsStop')(event, logId)
+    expect(overflow.dispose).toHaveBeenCalled()
+  })
+
+  it('does not look for another connection when the command fails for another reason', async () => {
+    const { id, conn, event } = await connectDocker()
+    ;(openOnSharedConnection as Mock).mockClear()
+    conn.client.exec.mockImplementation((_c: string, cb: (e: Error | null) => void) => cb(new Error('exec denied')))
+    await expect(handler('docker:containers')(event, id)).rejects.toThrow('exec denied')
+    expect(openOnSharedConnection).not.toHaveBeenCalled()
   })
 })

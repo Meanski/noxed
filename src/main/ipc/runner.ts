@@ -1,10 +1,10 @@
 import { ipcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
-import type { ClientChannel } from 'ssh2'
+import type { Client, ClientChannel } from 'ssh2'
 import type { ManagedSshConnection } from './sshClients'
-import { acquireSessionClient } from './sshPool'
+import { openOnSharedConnection } from './sshPool'
 import { getSessionById } from './sessions'
-import { NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
+import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 
 // Runs one command across several hosts over each host's shared SSH
 // connection, streaming output back per host. The renderer owns presentation; this module
@@ -88,49 +88,50 @@ export function disposeRunsForSender(senderId: number): void {
   }
 }
 
+function execStream(client: Client, command: string): Promise<ClientChannel> {
+  return new Promise((resolve, reject) => {
+    client.exec(command, (err, stream) => {
+      if (err) reject(new ConnectionError(toMessage(err), { cause: err }))
+      else resolve(stream)
+    })
+  })
+}
+
 async function runOnHost(run: ActiveRun, runId: string, sessionId: string, command: string): Promise<void> {
-  let conn: ManagedSshConnection
+  let opened: { lease: ManagedSshConnection; channel: ClientChannel }
   try {
-    conn = await acquireSessionClient(sessionId)
+    opened = await openOnSharedConnection(sessionId, (client) => execStream(client, command))
   } catch (err) {
     finishHost(run, runId, sessionId, null, toMessage(err))
     return
   }
-  if (run.cancelled) { conn.dispose(); return }
-  const host: HostRun = { conn }
+  const { lease, channel: stream } = opened
+  const host: HostRun = { conn: lease, channel: stream }
+  if (run.cancelled) { releaseHost(host); return }
   run.connections.set(sessionId, host)
 
-  conn.client.exec(command, (err, stream) => {
-    if (err) {
-      finishHost(run, runId, sessionId, null, toMessage(err))
-      return
-    }
-    if (run.cancelled || run.finished.has(sessionId)) { stream.close(); return }
-    host.channel = stream
+  let sent = 0
+  const timer = setTimeout(() => {
+    finishHost(run, runId, sessionId, null, 'Timed out after 120s')
+  }, RUN_TIMEOUT_MS)
+  run.timers.add(timer)
 
-    let sent = 0
-    const timer = setTimeout(() => {
-      finishHost(run, runId, sessionId, null, 'Timed out after 120s')
-    }, RUN_TIMEOUT_MS)
-    run.timers.add(timer)
-
-    const forward = (data: Buffer) => {
-      if (run.sender.isDestroyed() || sent >= MAX_OUTPUT_PER_HOST) return
-      sent += data.length
-      run.sender.send('runner:output', runId, sessionId, data.toString('utf8'))
-    }
-    stream.on('data', forward)
-    stream.stderr.on('data', forward)
-    stream.on('close', (code: number | null) => {
-      clearTimeout(timer)
-      run.timers.delete(timer)
-      finishHost(run, runId, sessionId, code, null)
-    })
-    stream.on('error', (e: unknown) => {
-      clearTimeout(timer)
-      run.timers.delete(timer)
-      finishHost(run, runId, sessionId, null, toMessage(e))
-    })
+  const forward = (data: Buffer) => {
+    if (run.sender.isDestroyed() || sent >= MAX_OUTPUT_PER_HOST) return
+    sent += data.length
+    run.sender.send('runner:output', runId, sessionId, data.toString('utf8'))
+  }
+  stream.on('data', forward)
+  stream.stderr.on('data', forward)
+  stream.on('close', (code: number | null) => {
+    clearTimeout(timer)
+    run.timers.delete(timer)
+    finishHost(run, runId, sessionId, code, null)
+  })
+  stream.on('error', (e: unknown) => {
+    clearTimeout(timer)
+    run.timers.delete(timer)
+    finishHost(run, runId, sessionId, null, toMessage(e))
   })
 }
 

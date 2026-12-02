@@ -1,9 +1,9 @@
 import type { SFTPWrapper } from 'ssh2'
-import { ConnectionError, NotFoundError, ValidationError, toMessage } from '../errors'
+import { NotFoundError, ValidationError } from '../errors'
 import { getSessionById, listSessions, type Session } from '../sessions'
 import { execCapture } from '../sshClients'
-import { acquireSessionClient } from '../sshPool'
-import { listDir, readTextFile } from '../sftp'
+import { openOnSharedConnection } from '../sshPool'
+import { listDir, readTextFile, requestSftp } from '../sftp'
 import { blockedShellCommandReason } from '../security'
 import { requestApproval } from './mcpApprovals'
 import type { McpTool } from './mcpServer'
@@ -47,18 +47,12 @@ function timeoutSeconds(args: Record<string, unknown>): number {
 
 /** Runs `action` with an SFTP view of the session over its shared connection, closing the SFTP channel after. */
 async function withFiles<T>(session: Session, action: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
-  const conn = await acquireSessionClient(session.id)
+  const { lease, channel: sftp } = await openOnSharedConnection(session.id, requestSftp)
   try {
-    const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
-      conn.client.sftp((err, channel) => (err ? reject(new ConnectionError(toMessage(err))) : resolve(channel)))
-    })
-    try {
-      return await action(sftp)
-    } finally {
-      sftp.end()
-    }
+    return await action(sftp)
   } finally {
-    conn.dispose()
+    sftp.end()
+    lease.dispose()
   }
 }
 
@@ -99,17 +93,15 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const blocked = blockedShellCommandReason(command)
       if (blocked) throw new ValidationError(`Refused: ${blocked}`)
       await requestApproval('command', session.id, label(session), command)
-      const conn = await acquireSessionClient(session.id)
-      try {
-        const { stdout, stderr, code, truncated } = await execCapture(conn.client, command, { timeoutMs: timeout * 1000, maxBytes: MAX_OUTPUT_BYTES })
-        const parts = [`exit code: ${code ?? 'none (terminated by a signal)'}`]
-        if (stdout) parts.push(`stdout:\n${stdout}`)
-        if (stderr) parts.push(`stderr:\n${stderr}`)
-        if (truncated) parts.push(`(output cut at ${MAX_OUTPUT_BYTES / 1024} KB per stream)`)
-        return parts.join('\n\n')
-      } finally {
-        conn.dispose()
-      }
+      const { lease, channel: result } = await openOnSharedConnection(session.id, (client) =>
+        execCapture(client, command, { timeoutMs: timeout * 1000, maxBytes: MAX_OUTPUT_BYTES }))
+      lease.dispose()
+      const { stdout, stderr, code, truncated } = result
+      const parts = [`exit code: ${code ?? 'none (terminated by a signal)'}`]
+      if (stdout) parts.push(`stdout:\n${stdout}`)
+      if (stderr) parts.push(`stderr:\n${stderr}`)
+      if (truncated) parts.push(`(output cut at ${MAX_OUTPUT_BYTES / 1024} KB per stream)`)
+      return parts.join('\n\n')
     },
   },
   {

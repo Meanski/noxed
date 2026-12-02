@@ -1,14 +1,15 @@
 import { ipcMain, IpcMainInvokeEvent, WebContents } from 'electron'
-import { ClientChannel } from 'ssh2'
+import type { Client, ClientChannel } from 'ssh2'
 import { randomUUID } from 'node:crypto'
 import { execCapture, ManagedSshConnection } from './sshClients'
-import { acquireSessionClient, validateSshSessionId } from './sshPool'
+import { acquireSessionClient, isChannelRefused, openOnSharedConnection, validateSshSessionId } from './sshPool'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 
 // Docker support works over the host's shared SSH connection — no agent, no
 // exposed daemon socket. Everything is the docker CLI with `--format json` output.
 
 interface DockerSession {
+  sessionId: string
   conn: ManagedSshConnection
   sender: WebContents
   onClientClose: () => void
@@ -17,6 +18,8 @@ interface DockerSession {
 interface LogStream {
   channel: ClientChannel
   senderId: number
+  // Set when the stream had to open on another of the host's connections
+  overflow?: ManagedSshConnection
 }
 
 const sessions = new Map<string, DockerSession>()
@@ -63,9 +66,9 @@ export function parseJsonLines(output: string): Record<string, unknown>[] {
 }
 
 // Wires a `docker logs -f` channel to the renderer and returns the stream id.
-function attachLogStream(sender: WebContents, stream: ClientChannel): string {
+function attachLogStream(sender: WebContents, stream: ClientChannel, overflow?: ManagedSshConnection): string {
   const logId = randomUUID()
-  logStreams.set(logId, { channel: stream, senderId: sender.id })
+  logStreams.set(logId, { channel: stream, senderId: sender.id, overflow })
 
   const send = (data: Buffer) => {
     if (!sender.isDestroyed()) sender.send('docker:logChunk', logId, data.toString('utf8'))
@@ -77,6 +80,7 @@ function attachLogStream(sender: WebContents, stream: ClientChannel): string {
     if (settled) return
     settled = true
     logStreams.delete(logId)
+    overflow?.dispose()
     if (!sender.isDestroyed()) sender.send('docker:logEnd', logId, error)
   }
   stream.on('data', send)
@@ -94,8 +98,25 @@ function requireSession(event: IpcMainInvokeEvent, rawId: unknown): DockerSessio
   return entry
 }
 
+/**
+ * Opens a channel on the dashboard's connection, or, when that connection is
+ * full, on another of the host's shared connections. `lease` is set only in
+ * the second case and is the caller's to release.
+ */
+async function openChannel<T>(entry: DockerSession, open: (client: Client) => Promise<T>): Promise<{ channel: T; lease?: ManagedSshConnection }> {
+  try {
+    return { channel: await open(entry.conn.client) }
+  } catch (err) {
+    if (!isChannelRefused(err)) throw err
+    return openOnSharedConnection(entry.sessionId, open)
+  }
+}
+
 async function execCollect(entry: DockerSession, command: string): Promise<string> {
-  const { stdout, stderr, code } = await execCapture(entry.conn.client, command, { timeoutMs: EXEC_TIMEOUT_MS, maxBytes: MAX_OUTPUT_BYTES })
+  const { channel: result, lease } = await openChannel(entry, (client) =>
+    execCapture(client, command, { timeoutMs: EXEC_TIMEOUT_MS, maxBytes: MAX_OUTPUT_BYTES }))
+  lease?.dispose()
+  const { stdout, stderr, code } = result
   // Over-limit output is dropped; parseJsonLines skips the partial tail line.
   if (code === 0 || (code === null && stdout)) return stdout
   if (code === 127) throw new ConnectionError('Docker CLI not found on this host')
@@ -118,6 +139,7 @@ function stopLogStream(logId: string): void {
   if (!log) return
   logStreams.delete(logId)
   try { log.channel.close() } catch (err) { console.error(`[docker] close log ${logId}: ${toMessage(err)}`) }
+  log.overflow?.dispose()
 }
 
 export function disposeDockerSessionsForSender(senderId: number): void {
@@ -128,10 +150,11 @@ export function disposeDockerSessionsForSender(senderId: number): void {
 
 export function registerDockerHandlers(): void {
   ipcMain.handle('docker:connect', async (event, rawSessionId: unknown) => {
-    const conn = await acquireSessionClient(validateSshSessionId(rawSessionId))
+    const sessionId = validateSshSessionId(rawSessionId)
+    const conn = await acquireSessionClient(sessionId)
     const id = randomUUID()
     const onClientClose = () => disposeSession(id)
-    sessions.set(id, { conn, sender: event.sender, onClientClose })
+    sessions.set(id, { sessionId, conn, sender: event.sender, onClientClose })
     conn.client.on('close', onClientClose)
     return id
   })
@@ -173,19 +196,21 @@ export function registerDockerHandlers(): void {
     await execCollect(entry, `docker ${action}${force} ${container}`)
   })
 
-  ipcMain.handle('docker:logsStart', (event, rawId: unknown, rawContainer: unknown, rawTail: unknown) => {
+  ipcMain.handle('docker:logsStart', async (event, rawId: unknown, rawContainer: unknown, rawTail: unknown) => {
     const entry = requireSession(event, rawId)
     const container = validateContainerRef(rawContainer)
     const tail = Number.isInteger(rawTail) && (rawTail as number) > 0
       ? Math.min(rawTail as number, MAX_LOG_TAIL)
       : 200
 
-    return new Promise<string>((resolve, reject) => {
-      entry.conn.client.exec(`docker logs --tail ${tail} -f ${container} 2>&1`, (err, stream) => {
-        if (err) return reject(new ConnectionError(toMessage(err)))
-        resolve(attachLogStream(event.sender, stream))
+    const command = `docker logs --tail ${tail} -f ${container} 2>&1`
+    const { channel, lease } = await openChannel(entry, (client) => new Promise<ClientChannel>((resolve, reject) => {
+      client.exec(command, (err, stream) => {
+        if (err) reject(new ConnectionError(toMessage(err), { cause: err }))
+        else resolve(stream)
       })
-    })
+    }))
+    return attachLogStream(event.sender, channel, lease)
   })
 
   ipcMain.handle('docker:logsStop', (event, rawLogId: unknown) => {

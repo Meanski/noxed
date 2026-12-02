@@ -218,7 +218,7 @@ function appendCapped(out: Omit<ExecResult, 'code'>, key: 'stdout' | 'stderr', m
 export function execCapture(client: Client, command: string, { timeoutMs, maxBytes }: { timeoutMs: number; maxBytes: number }): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
     client.exec(command, (err, stream) => {
-      if (err) return reject(new ConnectionError(toMessage(err)))
+      if (err) return reject(new ConnectionError(toMessage(err), { cause: err }))
       const out = { stdout: '', stderr: '', truncated: false }
       const collect = (key: 'stdout' | 'stderr') => appendCapped(out, key, maxBytes)
       const timer = setTimeout(() => {
@@ -243,7 +243,7 @@ export function execCapture(client: Client, command: string, { timeoutMs, maxByt
 export function openJumpSocket(via: Client, destHost: string, destPort: number): Promise<ClientChannel> {
   return new Promise((resolve, reject) => {
     via.forwardOut('127.0.0.1', 0, destHost, destPort, (err, stream) => {
-      if (err) reject(new ConnectionError(`Jump host could not reach ${destHost}:${destPort}: ${toMessage(err)}`))
+      if (err) reject(new ConnectionError(`Jump host could not reach ${destHost}:${destPort}: ${toMessage(err)}`, { cause: err }))
       else resolve(stream)
     })
   })
@@ -369,8 +369,19 @@ export async function credentialsForSession(session: Session): Promise<{ passwor
   return { password }
 }
 
-/** Opens the connection a jump host provides; dedicated unless the caller shares connections. */
-export type UpstreamOpener = (sessionId: string) => Promise<ManagedSshConnection>
+/** Reaches the destination through a jump host: its connection and the tunnelled socket. */
+export type UpstreamOpener = (jumpHostId: string, destHost: string, destPort: number) => Promise<{ upstream: ManagedSshConnection; sock: ClientChannel }>
+
+/** A jump through a connection of its own to the jump host. */
+export async function openJumpThroughDedicated(jumpHostId: string, destHost: string, destPort: number): Promise<{ upstream: ManagedSshConnection; sock: ClientChannel }> {
+  const upstream = await connectSessionClient(jumpHostId)
+  try {
+    return { upstream, sock: await openJumpSocket(upstream.client, destHost, destPort) }
+  } catch (err) {
+    upstream.dispose()
+    throw err
+  }
+}
 
 /**
  * Walks the jump-host chain from saved settings before anything connects, so
@@ -390,7 +401,7 @@ function assertJumpChainDepth(session: Session): void {
  * credentials come from the OS keychain or allowlisted key files, and the
  * jump host (if any) comes from `openUpstream`.
  */
-export async function connectSessionClient(sessionId: string, openUpstream: UpstreamOpener = connectSessionClient): Promise<ManagedSshConnection> {
+export async function connectSessionClient(sessionId: string, openUpstream: UpstreamOpener = openJumpThroughDedicated): Promise<ManagedSshConnection> {
   const session = getSessionById(sessionId)
   if (!session) throw new NotFoundError(`Connection ${sessionId}`)
   if (!session.host || !session.username) {
@@ -402,13 +413,7 @@ export async function connectSessionClient(sessionId: string, openUpstream: Upst
   let sock: ClientChannel | undefined
 
   if (session.jumpHostId) {
-    upstream = await openUpstream(session.jumpHostId)
-    try {
-      sock = await openJumpSocket(upstream.client, session.host, session.port)
-    } catch (err) {
-      upstream.dispose()
-      throw err
-    }
+    ;({ upstream, sock } = await openUpstream(session.jumpHostId, session.host, session.port))
   }
 
   let client: Client

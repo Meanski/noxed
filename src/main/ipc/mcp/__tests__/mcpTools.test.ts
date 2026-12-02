@@ -16,10 +16,10 @@ vi.mock('../../sessions', () => ({
   getSessionById: (id: string) => state.sessions.find((s) => s.id === id),
 }))
 vi.mock('../../sshPool', () => ({
-  acquireSessionClient: vi.fn(async () => ({
-    client: { sftp: (cb: (err: Error | null, sftp: unknown) => void) => cb(null, state.sftp) },
-    dispose,
-  })),
+  openOnSharedConnection: vi.fn(async (_id: string, open: (client: unknown) => Promise<unknown>) => {
+    const lease = { client: { sftp: (cb: (err: Error | null, sftp: unknown) => void) => cb(null, state.sftp) }, dispose }
+    return { lease, channel: await open(lease.client) }
+  }),
 }))
 vi.mock('../../sshClients', () => ({
   execCapture: vi.fn(async () => state.exec),

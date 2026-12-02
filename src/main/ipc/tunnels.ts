@@ -4,7 +4,7 @@ import { createServer, connect as netConnect, Server, Socket } from 'node:net'
 import { Duplex } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { connectSessionClient, ManagedSshConnection } from './sshClients'
-import { acquireSessionClient } from './sshPool'
+import { openJumpThroughShared } from './sshPool'
 import { getSessionById } from './sessions'
 import { NotFoundError, ValidationError, toMessage } from './errors'
 import { validateHost, validatePort } from './security'
@@ -211,7 +211,7 @@ async function startTunnel(id: string): Promise<void> {
 
   // A tunnel keeps a connection of its own (its forwards and listeners live
   // on it), but reaches it through the shared jump-host connection.
-  const conn = await connectSessionClient(def.sessionId, acquireSessionClient)
+  const conn = await connectSessionClient(def.sessionId, openJumpThroughShared)
   const entry: ActiveTunnel = { conn, sockets: new Set(), status: 'active', connections: 0 }
   active.set(id, entry)
 

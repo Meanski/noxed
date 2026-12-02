@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 
 vi.mock('../sshClients', () => ({
   connectSessionClient: vi.fn(),
+  openJumpSocket: vi.fn(async (_client: unknown, host: string, port: number) => ({ tunnelTo: `${host}:${port}` })),
 }))
 vi.mock('../sessions', () => ({
   getSessionById: vi.fn(),
@@ -17,6 +18,9 @@ import { isUnlocked } from '../keychain'
 import type { Session } from '../sessions'
 import {
   acquireSessionClient,
+  openOnSharedConnection,
+  openJumpThroughShared,
+  isChannelRefused,
   resetSharedConnection,
   disposeSharedConnections,
   validateSshSessionId,
@@ -25,6 +29,7 @@ import {
   RETRY_CAP_MS,
   AUTH_RETRY_HOLD_MS,
   STABLE_CONNECTION_MS,
+  MAX_CONNECTIONS_PER_HOST,
 } from '../sshPool'
 import { AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError } from '../errors'
 
@@ -134,7 +139,7 @@ describe('acquireSessionClient sharing', () => {
 
   it('reaches jump hosts through the shared connections too', async () => {
     vi.mocked(connectSessionClient).mockImplementation(async (sessionId: string, openUpstream?: UpstreamOpener) => {
-      if (sessionId !== 'bastion') await openUpstream?.('bastion')
+      if (sessionId !== 'bastion') await openUpstream?.('bastion', `${sessionId}.internal`, 22)
       const conn = fakeConn()
       connected.push({ sessionId, conn })
       return conn
@@ -222,6 +227,107 @@ describe('acquireSessionClient failures', () => {
     await vi.advanceTimersByTimeAsync(RETRY_BASE_MS)
     await expect(acquireSessionClient('s1')).resolves.toBeTruthy()
     expect(connectSessionClient).toHaveBeenCalledTimes(2)
+  })
+})
+
+// What ssh2 reports when OpenSSH refuses a channel at its MaxSessions limit.
+function channelRefused(): Error {
+  return Object.assign(new Error('(SSH) Channel open failure: open failed'), { reason: 1 })
+}
+
+// A server that accepts `limit` channels per connection, then refuses more.
+function openWithLimit(limit: number) {
+  const counts = new Map<unknown, number>()
+  return vi.fn(async (client: unknown) => {
+    const used = counts.get(client) ?? 0
+    if (used >= limit) throw new ConnectionError('(SSH) Channel open failure: open failed', { cause: channelRefused() })
+    counts.set(client, used + 1)
+    return { channelOn: client }
+  })
+}
+
+describe('isChannelRefused', () => {
+  it('recognises refused channels, directly or wrapped', () => {
+    expect(isChannelRefused(channelRefused())).toBe(true)
+    expect(isChannelRefused(Object.assign(new Error('x'), { reason: 4 }))).toBe(true)
+    expect(isChannelRefused(new ConnectionError('wrapped', { cause: channelRefused() }))).toBe(true)
+    expect(isChannelRefused(new Error('(SSH) Channel open failure: administratively prohibited'))).toBe(true)
+  })
+
+  it('leaves other failures alone', () => {
+    expect(isChannelRefused(Object.assign(new Error('(SSH) Channel open failure: Connection refused'), { reason: 2 }))).toBe(false)
+    expect(isChannelRefused(new Error('Remote command timed out'))).toBe(false)
+    expect(isChannelRefused('open failed')).toBe(false)
+  })
+})
+
+describe('openOnSharedConnection', () => {
+  it('opens channels on the one shared connection while it has room', async () => {
+    const open = openWithLimit(3)
+    const results: Array<{ lease: { client: unknown }; channel: { channelOn: unknown } }> = []
+    for (let i = 0; i < 3; i++) results.push(await openOnSharedConnection('s1', open))
+    expect(connectSessionClient).toHaveBeenCalledTimes(1)
+    expect(new Set(results.map((r) => r.lease.client)).size).toBe(1)
+  })
+
+  it('moves to one more shared connection when the first refuses a channel, logging in once more', async () => {
+    const open = openWithLimit(2)
+    const results: Array<{ lease: { client: unknown }; channel: { channelOn: unknown } }> = []
+    for (let i = 0; i < 4; i++) results.push(await openOnSharedConnection('s1', open))
+    expect(connectSessionClient).toHaveBeenCalledTimes(2)
+    expect(results.map((r) => r.channel.channelOn)).toEqual([
+      connected[0].conn.client, connected[0].conn.client, connected[1].conn.client, connected[1].conn.client,
+    ])
+  })
+
+  it('releases the lease on the connection that refused', async () => {
+    const open = openWithLimit(1)
+    await openOnSharedConnection('s1', open)
+    const second = await openOnSharedConnection('s1', open)
+    expect(second.lease.client).toBe(connected[1].conn.client)
+    second.lease.dispose()
+    await vi.advanceTimersByTimeAsync(IDLE_LINGER_MS)
+    expect(connected[1].conn.dispose).toHaveBeenCalledTimes(1)
+    expect(connected[0].conn.dispose).not.toHaveBeenCalled()
+  })
+
+  it('stops at the per-host connection cap', async () => {
+    const open = openWithLimit(0)
+    await expect(openOnSharedConnection('s1', open)).rejects.toThrow('Channel open failure')
+    expect(connectSessionClient).toHaveBeenCalledTimes(MAX_CONNECTIONS_PER_HOST)
+  })
+
+  it('does not open another connection for failures other than a refused channel', async () => {
+    const open = vi.fn(async () => { throw new ConnectionError('no shell for you') })
+    await expect(openOnSharedConnection('s1', open)).rejects.toThrow('no shell for you')
+    expect(connectSessionClient).toHaveBeenCalledTimes(1)
+  })
+
+  it('shares backoff across the host\'s connections', async () => {
+    await openOnSharedConnection('s1', openWithLimit(1))
+    vi.mocked(connectSessionClient).mockRejectedValueOnce(new ConnectionError('ECONNREFUSED'))
+    const open = openWithLimit(1)
+    await open(connected[0].conn.client)
+    await expect(openOnSharedConnection('s1', open)).rejects.toThrow('ECONNREFUSED')
+    await expect(acquireSessionClient('s2')).resolves.toBeTruthy()
+    await expect(openOnSharedConnection('s1', open)).rejects.toThrow('retrying is paused')
+  })
+
+  it('resets every connection of the host when its settings change', async () => {
+    const open = openWithLimit(1)
+    const a = await openOnSharedConnection('s1', open)
+    const b = await openOnSharedConnection('s1', open)
+    resetSharedConnection('s1')
+    a.lease.dispose()
+    b.lease.dispose()
+    expect(connected[0].conn.dispose).toHaveBeenCalledTimes(1)
+    expect(connected[1].conn.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('reaches jump targets through a shared connection with room', async () => {
+    const { upstream, sock } = await openJumpThroughShared('bastion', 'leaf.internal', 2222)
+    expect(sock).toEqual({ tunnelTo: 'leaf.internal:2222' })
+    expect(upstream.client).toBe(connected[0].conn.client)
   })
 })
 
