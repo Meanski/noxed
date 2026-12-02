@@ -15,6 +15,10 @@ interface Props {
   filesOpen: boolean
   snippetsOpen: boolean
   broadcastEnabled: boolean
+  /** Session output is being written to a log file. */
+  recording: boolean
+  recordingPath: string | null
+  onToggleRecording: () => void
   onToggleFiles: () => void
   onToggleSnippets: () => void
   onToggleBroadcast: () => void
@@ -38,7 +42,7 @@ function StatusDot({ connecting, connected }: Readonly<{ connecting: boolean; co
 }
 
 // Single bar above the terminal: identity, live metrics, and panel toggles.
-export default function HostHeader({ session, status, elapsed, metrics, cpuHistory, filesOpen, snippetsOpen, broadcastEnabled, onToggleFiles, onToggleSnippets, onToggleBroadcast, onSplitPick, onClosePane }: Readonly<Props>) {
+export default function HostHeader({ session, status, elapsed, metrics, cpuHistory, filesOpen, snippetsOpen, broadcastEnabled, recording, recordingPath, onToggleRecording, onToggleFiles, onToggleSnippets, onToggleBroadcast, onSplitPick, onClosePane }: Readonly<Props>) {
   const connected = status === 'connected'
   const connecting = status === 'connecting'
   const spark = sparkline(cpuHistory.slice(-20))
@@ -84,6 +88,24 @@ export default function HostHeader({ session, status, elapsed, metrics, cpuHisto
           </div>
           <span className="w-px h-3" style={{ background: 'rgba(255,255,255,0.07)' }} />
         </div>
+      )}
+
+      {connected && (
+        <HeaderToggle
+          on={recording}
+          onClick={onToggleRecording}
+          title={recording ? `Recording output${recordingPath ? ` to ${recordingPath}` : ''}. Click to stop` : 'Record this session\'s output to a log file'}
+          activeColor="var(--nox-danger-text)"
+          activeBackground="rgba(248,113,113,0.12)"
+          activeBorder="rgba(248,113,113,0.3)"
+        >
+          <span
+            aria-hidden
+            className={`w-1.5 h-1.5 rounded-full${recording ? ' animate-pulse' : ''}`}
+            style={{ background: recording ? 'var(--nox-danger-text)' : 'currentColor' }}
+          />
+          <span>{recording ? 'Recording' : 'Record'}</span>
+        </HeaderToggle>
       )}
 
       {/* Broadcast toggle */}

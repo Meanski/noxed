@@ -16,6 +16,7 @@ import {
   playBellSound, TerminalBehavior, DEFAULT_TERMINAL_BEHAVIOR,
 } from './terminalSettings'
 import { usePasteGuard } from './usePasteGuard'
+import { useSessionRecording } from './useSessionRecording'
 import PasteConfirmModal from './PasteConfirmModal'
 import FilesDrawer from '../SFTP/FilesDrawer'
 
@@ -115,6 +116,7 @@ export default function TerminalView({ tab }: Props) {
   const lastWheelDeltaRef = useRef<number | null>(null)
   const behaviorRef = useRef<TerminalBehavior>(DEFAULT_TERMINAL_BEHAVIOR)
   const pasteGuard = usePasteGuard(behaviorRef)
+  const sessionRecording = useSessionRecording(tab.status === 'connected' ? tab.streamId ?? null : null)
 
   const session = useAppStore(selectSession(tab.sessionId))
 
@@ -556,6 +558,9 @@ export default function TerminalView({ tab }: Props) {
           filesOpen={tab.filesOpen}
           snippetsOpen={snippetsOpen}
           broadcastEnabled={broadcastEnabled}
+          recording={sessionRecording.recording}
+          recordingPath={sessionRecording.path}
+          onToggleRecording={sessionRecording.toggle}
           onToggleFiles={toggleFilesPanel}
           onToggleSnippets={toggleSnippetsPanel}
           onToggleBroadcast={() => setBroadcastEnabled(!broadcastEnabled)}

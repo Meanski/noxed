@@ -106,6 +106,12 @@ describe('settings:set', () => {
     setStoredSetting('mcpEnabled', false)
   })
 
+  it('validates the session log switches and keeps the log folder to its own handler', () => {
+    expect((invoke('settings:set', 'sessionLogDefault', true) as AppSettings).sessionLogDefault).toBe(true)
+    expect(() => invoke('settings:set', 'sessionLogRaw', 'yes')).toThrow('Invalid value for setting: sessionLogRaw')
+    expect(() => invoke('settings:set', 'sessionLogDir', '/etc')).toThrow('can only be changed from its own settings section')
+  })
+
   it('rejects unknown keys', () => {
     expect(() => invoke('settings:set', 'evilKey', true)).toThrow('Unknown setting: evilKey')
     expect((invoke('settings:get') as AppSettings)).not.toHaveProperty('evilKey')

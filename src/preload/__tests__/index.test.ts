@@ -345,6 +345,20 @@ describe('hostKeys', () => {
   })
 })
 
+describe('sessionLog', () => {
+  it('forwards invoke calls', () => {
+    expectInvoke(api.sessionLog.defaultDir, [], 'sessionlog:defaultDir')
+    expectInvoke(api.sessionLog.status, ['s-1'], 'sessionlog:status')
+    expectInvoke(api.sessionLog.start, ['s-1'], 'sessionlog:start')
+    expectInvoke(api.sessionLog.stop, ['s-1'], 'sessionlog:stop')
+    expectInvoke(api.sessionLog.setDir, ['/home/me/logs'], 'sessionlog:setDir')
+  })
+
+  it('subscriptions forward events and unsubscribe', () => {
+    expectSubscription(api.sessionLog.onChanged, 'sessionlog:changed', ['s-1', { recording: true, path: '/p' }])
+  })
+})
+
 describe('kbdAuth', () => {
   it('forwards answers and cancellation', () => {
     expectInvoke(api.kbdAuth.respond, ['req-1', ['123456']], 'kbdauth:respond')

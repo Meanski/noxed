@@ -28,6 +28,12 @@ export interface AppSettings {
   groupColors: Record<string, string>
   sectionOrder: Record<string, string[]>
   projectGroupOrder: string[]
+  /** Record SSH terminal output for connections that don't choose for themselves. */
+  sessionLogDefault: boolean
+  /** Absolute folder inside home; empty means ~/Documents/noxed-logs. */
+  sessionLogDir: string
+  /** Keep escape sequences in session logs instead of plain text. */
+  sessionLogRaw: boolean
   [key: `snippets:${string}`]: unknown
 }
 
@@ -57,6 +63,9 @@ const DEFAULTS: Omit<AppSettings, `snippets:${string}`> = {
   groupColors: {},
   sectionOrder: {},
   projectGroupOrder: [],
+  sessionLogDefault: false,
+  sessionLogDir: '',
+  sessionLogRaw: false,
 }
 
 const KNOWN_KEYS = new Set(Object.keys(DEFAULTS))
@@ -74,6 +83,8 @@ const VALUE_VALIDATORS: Partial<Record<keyof AppSettings, (value: unknown) => bo
     v.every((r) => typeof r?.id === 'string' && r.id.length <= 128 && typeof r.at === 'number' && Number.isFinite(r.at)),
   mcpEnabled: (v) => typeof v === 'boolean',
   mcpPort: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1024 && v <= 65_535,
+  sessionLogDefault: (v) => typeof v === 'boolean',
+  sessionLogRaw: (v) => typeof v === 'boolean',
 }
 
 function isValidKey(key: string): boolean {
@@ -90,8 +101,10 @@ export function getStoredSettings(): AppSettings {
 }
 
 // Settings that grant capabilities change only through their own handlers
-// (which check the lock screen), never through the generic settings:set.
-const MAIN_ONLY_KEYS = new Set<keyof AppSettings>(['mcpEnabled', 'mcpPort'])
+// (which check the lock screen), never through the generic settings:set. The
+// session log folder decides where noxed writes files, so its handler
+// validates and creates it.
+const MAIN_ONLY_KEYS = new Set<keyof AppSettings>(['mcpEnabled', 'mcpPort', 'sessionLogDir'])
 
 /** For main-process modules that own a MAIN_ONLY setting. */
 export function setStoredSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {

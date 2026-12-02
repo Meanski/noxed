@@ -15,6 +15,8 @@ import {
   ManagedSshConnection,
 } from './sshClients'
 import { openJumpThroughShared, openOnSharedConnection, validateSshSessionId } from './sshPool'
+import { getSessionById } from './sessions'
+import { logShellOutput, trackShell, untrackShell, type ShellLogInfo } from './sessionLog'
 import { METRICS_COMMAND, parseMetricsOutput, RemoteMetrics, CpuStatSample } from './metrics'
 
 export { SSH_CONNECT_DEFAULTS, sshConnectOptions, parseKeepaliveIntervalMs } from './sshClients'
@@ -224,7 +226,7 @@ function requestShell(client: Client): Promise<ClientChannel> {
 
 // Wires an open shell's events through to the renderer. `release` is called
 // exactly once, when the shell or its client closes or it is disposed.
-function attachShell(client: Client, stream: ClientChannel, sender: WebContents, release: () => void): string {
+function attachShell(client: Client, stream: ClientChannel, sender: WebContents, release: () => void, log: ShellLogInfo): string {
   const streamId = randomUUID()
   // The client closing ends the shell too; listen for both so the renderer
   // always hears about it, and stop listening to a shared client once this
@@ -238,12 +240,20 @@ function attachShell(client: Client, stream: ClientChannel, sender: WebContents,
   }
   const letGo = () => {
     client.off('close', onClosed)
+    void untrackShell(streamId)
     release()
   }
   streams.set(streamId, { client, stream, sender, release: letGo })
+  trackShell(streamId, sender, log)
 
-  stream.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
-  stream.stderr.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
+  // Only the server's output is logged, never what the user sends.
+  const onOutput = (data: Buffer) => {
+    const text = data.toString('utf8')
+    sendData(streamId, text)
+    logShellOutput(streamId, text)
+  }
+  stream.on('data', onOutput)
+  stream.stderr.on('data', onOutput)
   stream.on('close', onClosed)
   client.on('close', onClosed)
   return streamId
@@ -251,7 +261,9 @@ function attachShell(client: Client, stream: ClientChannel, sender: WebContents,
 
 async function connectSharedShell(sessionId: string, sender: WebContents): Promise<string> {
   const { lease, channel } = await openOnSharedConnection(sessionId, requestShell)
-  return attachShell(lease.client, channel, sender, lease.dispose)
+  const session = getSessionById(sessionId)
+  const label = session?.label || session?.host || sessionId
+  return attachShell(lease.client, channel, sender, lease.dispose, { label, sessionId })
 }
 
 async function connectDedicatedShell(config: SshConnectConfig, sender: WebContents): Promise<string> {
@@ -321,7 +333,7 @@ async function connectDedicatedShell(config: SshConnectConfig, sender: WebConten
     release()
     throw err
   })
-  return attachShell(client, stream, sender, release)
+  return attachShell(client, stream, sender, release, { label: `${config.username}@${config.host}` })
 }
 
 export function registerSshHandlers(): void {

@@ -70,6 +70,8 @@ export interface Session {
   jumpHostId?: string
   // Forward the local SSH agent to this host (opt-in)
   agentForward?: boolean
+  // Record terminal output to a log file; unset follows the Settings default
+  recordOutput?: boolean
   // MongoDB: auth database, and mongodb+srv:// (DNS seed list) hosts
   authSource?: string
   mongoSrv?: boolean

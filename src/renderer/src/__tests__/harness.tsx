@@ -206,6 +206,14 @@ export function buildWindowApi() {
       onPrompt: vi.fn().mockImplementation(unsub),
       onDismiss: vi.fn().mockImplementation(unsub),
     },
+    sessionLog: {
+      defaultDir: vi.fn().mockResolvedValue('/home/me/Documents/noxed-logs'),
+      status: vi.fn().mockResolvedValue({ recording: false, path: null }),
+      start: vi.fn().mockResolvedValue({ recording: true, path: null }),
+      stop: vi.fn().mockResolvedValue({ recording: false, path: null }),
+      setDir: vi.fn().mockImplementation(async (dir: string) => dir),
+      onChanged: vi.fn().mockImplementation(unsub),
+    },
     kbdAuth: {
       respond: vi.fn().mockResolvedValue(undefined),
       onPrompt: vi.fn().mockImplementation(unsub),

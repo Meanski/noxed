@@ -31,6 +31,7 @@ import { registerLocalFsHandlers } from './ipc/localfs'
 import { registerRdpHandlers, disposeRdpSessionsForSender } from './ipc/rdp'
 import { registerHostKeyHandlers } from './ipc/hostKeys'
 import { registerKbdAuthHandlers } from './ipc/kbdAuth'
+import { registerSessionLogHandlers } from './ipc/sessionLog'
 import { isSafeExternalUrl } from './ipc/security'
 import { registerKeyFileHandlers } from './ipc/keyFiles'
 import { registerSshKeyHandlers } from './ipc/sshKeys'
@@ -160,6 +161,7 @@ app.whenReady().then(() => {
   registerRdpHandlers()
   registerHostKeyHandlers()
   registerKbdAuthHandlers()
+  registerSessionLogHandlers()
   registerMongoHandlers()
   registerMcpHandlers()
   registerUpdaterHandlers()

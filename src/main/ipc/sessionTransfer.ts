@@ -56,6 +56,7 @@ function applyOptionalFields(session: ImportedSession, r: Record<string, unknown
   if (typeof r.pollingEnabled === 'boolean') session.pollingEnabled = r.pollingEnabled
   if (typeof r.connectOnStart === 'boolean') session.connectOnStart = r.connectOnStart
   if (typeof r.agentForward === 'boolean') session.agentForward = r.agentForward
+  if (typeof r.recordOutput === 'boolean') session.recordOutput = r.recordOutput
   if (typeof r.mongoSrv === 'boolean') session.mongoSrv = r.mongoSrv
   if (typeof r.pollingIntervalSeconds === 'number' && Number.isFinite(r.pollingIntervalSeconds)) {
     session.pollingIntervalSeconds = r.pollingIntervalSeconds

@@ -12,6 +12,7 @@ import { FormField, FormInput, storedPasswordPlaceholder } from './FormControls'
 import DatabaseFields, { defaultDatabasePort } from './DatabaseFields'
 import SshOptions from './SshOptions'
 import SshHostPicker, { reachableThroughSsh } from './SshHostPicker'
+import { fromRecordOutputChoice, toRecordOutputChoice, type RecordOutputChoice } from './recordOutputChoice'
 
 interface K8sContextEntry {
   name: string
@@ -88,6 +89,7 @@ export default function AddConnectionModal({ onClose }: Props) {
     pollingIntervalSeconds: '60',
     connectOnStart: false,
     agentForward: false,
+    recordOutput: 'default' as RecordOutputChoice,
     dbType: 'postgresql',
     filePath: '',
     databaseName: '',
@@ -121,6 +123,7 @@ export default function AddConnectionModal({ onClose }: Props) {
         pollingIntervalSeconds: String(editingSession.pollingIntervalSeconds ?? 60),
         connectOnStart: editingSession.connectOnStart ?? false,
         agentForward: editingSession.agentForward ?? false,
+        recordOutput: toRecordOutputChoice(editingSession.recordOutput),
         dbType: editingSession.dbType ?? 'postgresql',
         filePath: editingSession.filePath ?? '',
         databaseName: editingSession.databaseName ?? '',
@@ -408,6 +411,7 @@ export default function AddConnectionModal({ onClose }: Props) {
       pollingIntervalSeconds: forSsh(Number.parseInt(form.pollingIntervalSeconds)),
       connectOnStart: forSsh(form.connectOnStart),
       agentForward: forSsh(form.agentForward),
+      recordOutput: forSsh(fromRecordOutputChoice(form.recordOutput)),
       dbType: forDb(form.dbType),
       databaseName: forDb(form.databaseName),
       sslMode: forDb(form.sslMode),

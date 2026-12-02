@@ -49,6 +49,7 @@ tool, not the golden standard when it comes to software development. If you want
 - Jump hosts (ProxyJump): reach servers behind a bastion, chained automatically
 - Live CPU, memory, disk, and load metrics streamed over the existing connection
 - Scrollback search (`Cmd+F`), configurable themes, fonts, and cursor styles
+- Session logging: record terminal output (never your keystrokes) to `~/Documents/noxed-logs`, per connection or by default
 - Command snippets (global or per-host), and a confirmation before multi-line pastes
 - Import hosts straight from `~/.ssh/config`, ProxyJump included
 - Quick connect to `user@host` without saving anything first

@@ -37,6 +37,8 @@ export interface Session {
   jumpHostId?: string
   // Forward the local SSH agent to this host (opt-in: the host can use your keys)
   agentForward?: boolean
+  // Record terminal output to a log file; unset follows the global default
+  recordOutput?: boolean
   authSource?: string
   mongoSrv?: boolean
   // Databases and Redis: reach the server through this saved SSH connection

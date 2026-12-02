@@ -16,6 +16,9 @@ function renderHeader(overrides: Partial<React.ComponentProps<typeof HostHeader>
     filesOpen: false,
     snippetsOpen: false,
     broadcastEnabled: false,
+    recording: false,
+    recordingPath: null,
+    onToggleRecording: vi.fn(),
     onToggleFiles: vi.fn(),
     onToggleSnippets: vi.fn(),
     onToggleBroadcast: vi.fn(),
@@ -57,6 +60,19 @@ describe('HostHeader', () => {
     expect(props.onToggleFiles).toHaveBeenCalled()
     fireEvent.click(screen.getByText('Broadcast'))
     expect(props.onToggleBroadcast).toHaveBeenCalled()
+  })
+
+  it('shows a recording indicator with the log file, and toggles recording', () => {
+    const props = renderHeader({ recording: true, recordingPath: '/home/me/Documents/noxed-logs/Primary/2026-01-01_00-00-00.log' })
+    const toggle = screen.getByTitle('Recording output to /home/me/Documents/noxed-logs/Primary/2026-01-01_00-00-00.log. Click to stop')
+    expect(toggle.textContent).toBe('Recording')
+    fireEvent.click(toggle)
+    expect(props.onToggleRecording).toHaveBeenCalled()
+  })
+
+  it('offers recording only while connected', () => {
+    renderHeader({ status: 'error', metrics: null })
+    expect(screen.queryByText('Record')).toBeNull()
   })
 
   it('offers a split picker when allowed and a close button for panes', () => {

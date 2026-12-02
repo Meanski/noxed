@@ -213,6 +213,18 @@ describe('AddConnectionModal — SSH', () => {
     }))
   })
 
+  it('saves the session-recording choice, leaving it unset to follow Settings', async () => {
+    renderModal()
+    goToConfig('SSH Server')
+    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
+    const select = screen.getByLabelText(/Record Session Output/) as HTMLSelectElement
+    expect(select.value).toBe('default')
+    fireEvent.change(select, { target: { value: 'off' } })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ recordOutput: false })))
+  })
+
   it('runs Test Connection through ssh connect/disconnect and reports success', async () => {
     renderModal()
     goToConfig('SSH Server')

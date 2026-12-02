@@ -13,6 +13,7 @@ import KnownHostsSection from './KnownHostsSection'
 import KeysSection from './KeysSection'
 import Toggle from './Toggle'
 import McpSection from './McpSection'
+import SessionLogSection from './SessionLogSection'
 
 type SettingsTab = 'general' | 'security' | 'terminal' | 'about'
 
@@ -532,6 +533,8 @@ function TerminalSettings() {
             <Toggle on={bellSound} onChange={v => update('bellSound', v)} />
           </Row>
         </Card>
+
+        <SessionLogSection settings={settings} update={update} />
       </div>
     </div>
   )

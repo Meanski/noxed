@@ -1,14 +1,17 @@
 import { ACCENT } from '../../lib/colors'
+import SessionLogOption from './SessionLogOption'
+import type { RecordOutputChoice } from './recordOutputChoice'
 
 interface SshOptionsForm {
   pollingEnabled: boolean
   connectOnStart: boolean
   agentForward: boolean
+  recordOutput: RecordOutputChoice
 }
 
 interface SshOptionsProps {
   form: SshOptionsForm
-  set: (field: keyof SshOptionsForm, value: boolean) => void
+  set: <K extends keyof SshOptionsForm>(field: K, value: SshOptionsForm[K]) => void
 }
 
 function MiniToggleRow({ on, onToggle, label, description }: Readonly<{
@@ -59,6 +62,7 @@ export default function SshOptions({ form, set }: Readonly<SshOptionsProps>) {
         label="Forward SSH Agent"
         description="Lets this server use your local SSH keys (e.g. git pull, hopping to other hosts). Anyone with root on the server can use them while you're connected, so only enable it for hosts you trust"
       />
+      <SessionLogOption value={form.recordOutput} onChange={(v) => set('recordOutput', v)} />
     </div>
   )
 }

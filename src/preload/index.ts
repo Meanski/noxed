@@ -354,6 +354,20 @@ contextBridge.exposeInMainWorld('api', {
     },
   },
 
+  // Recording SSH terminal output to log files, per open shell.
+  sessionLog: {
+    defaultDir: () => ipcRenderer.invoke('sessionlog:defaultDir'),
+    status: (streamId: string) => ipcRenderer.invoke('sessionlog:status', streamId),
+    start: (streamId: string) => ipcRenderer.invoke('sessionlog:start', streamId),
+    stop: (streamId: string) => ipcRenderer.invoke('sessionlog:stop', streamId),
+    setDir: (dir: string) => ipcRenderer.invoke('sessionlog:setDir', dir),
+    onChanged: (cb: (streamId: string, status: unknown) => void) => {
+      const handler = (_e: any, streamId: string, status: unknown) => cb(streamId, status)
+      ipcRenderer.on('sessionlog:changed', handler)
+      return () => ipcRenderer.off('sessionlog:changed', handler)
+    },
+  },
+
   // SSH keyboard-interactive login questions (2FA codes and the like) that
   // main can't answer itself. `answers` is null to cancel the login.
   kbdAuth: {

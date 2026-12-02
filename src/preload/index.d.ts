@@ -71,6 +71,13 @@ interface KeyboardAuthPrompt {
   prompts: Array<{ prompt: string; echo: boolean }>
 }
 
+interface SessionLogStatus {
+  recording: boolean
+  path: string | null
+  /** Set when recording stopped or couldn't start because of a disk or folder problem. */
+  error?: string
+}
+
 declare global {
   interface Window {
     api: {
@@ -273,6 +280,14 @@ declare global {
         respond: (requestId: string, decision: HostKeyDecision) => Promise<void>
         onPrompt: (cb: (prompt: HostKeyPrompt) => void) => () => void
         onDismiss: (cb: (requestId: string) => void) => () => void
+      }
+      sessionLog: {
+        defaultDir: () => Promise<string>
+        status: (streamId: string) => Promise<SessionLogStatus>
+        start: (streamId: string) => Promise<SessionLogStatus>
+        stop: (streamId: string) => Promise<SessionLogStatus>
+        setDir: (dir: string) => Promise<string>
+        onChanged: (cb: (streamId: string, status: SessionLogStatus) => void) => () => void
       }
       kbdAuth: {
         respond: (requestId: string, answers: string[] | null) => Promise<void>

@@ -124,6 +124,22 @@ export function isInsideHome(rawPath: string): { ok: true; resolved: string; rea
   return { ok: true, resolved: base.resolved, real }
 }
 
+const MAX_DIR_PATH_LENGTH = 1024
+
+/**
+ * A folder noxed may write files into (session logs): an absolute path, given
+ * as such rather than relative to wherever noxed runs, that really lives
+ * inside the home folder.
+ */
+export function isAllowedWritableDir(rawPath: unknown): PathCheck {
+  if (typeof rawPath !== 'string' || rawPath.trim() === '') return { ok: false, reason: 'Folder is required' }
+  if (rawPath.length > MAX_DIR_PATH_LENGTH) return { ok: false, reason: 'Folder path is too long' }
+  if (rawPath.includes('\0')) return { ok: false, reason: 'Invalid path: contains null bytes' }
+  if (!isAbsolute(rawPath)) return { ok: false, reason: 'Folder must be an absolute path' }
+  const check = isInsideHome(rawPath)
+  return check.ok ? { ok: true, resolved: check.real } : check
+}
+
 const BLOCKED_REDIS_COMMANDS = new Set([
   'flushall', 'flushdb', 'shutdown', 'debug', 'slaveof', 'replicaof',
   'config', 'bgsave', 'bgrewriteaof', 'cluster', 'migrate',

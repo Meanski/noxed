@@ -135,7 +135,17 @@ vi.mock('../sshPool', async (importOriginal) => {
   }
 })
 
+vi.mock('../sessions', () => ({
+  getSessionById: vi.fn((id: string) => ({ id, label: 'Saved One', host: 'saved.example.com', port: 22, username: 'deploy', authType: 'agent', createdAt: 0 })),
+}))
+vi.mock('../sessionLog', () => ({
+  trackShell: vi.fn(),
+  logShellOutput: vi.fn(),
+  untrackShell: vi.fn(async () => {}),
+}))
+
 import { registerSshHandlers, getOwnedSshClient, disposeSshStreamsForSender } from '../ssh'
+import { logShellOutput, trackShell, untrackShell } from '../sessionLog'
 import { openJumpSocket } from '../sshClients'
 import { acquireSessionClient } from '../sshPool'
 import { METRICS_COMMAND } from '../metrics'
@@ -374,6 +384,27 @@ describe('ssh:connect through a jump host', () => {
   })
 })
 
+describe('session logging hooks', () => {
+  it('logs what the server sends and never what the user types', async () => {
+    const { streamId, stream, event } = await connect()
+    expect(trackShell).toHaveBeenLastCalledWith(streamId, event.sender, { label: 'deploy@example.com' })
+    stream.emit('data', Buffer.from('prompt$ '))
+    stream.stderr.emit('data', Buffer.from('warning\n'))
+    ipc.listeners.get('ssh:data')?.(event, streamId, 'sudo-password\r')
+    expect(vi.mocked(logShellOutput).mock.calls.filter(([id]) => id === streamId)).toEqual([[streamId, 'prompt$ '], [streamId, 'warning\n']])
+    expect(stream.write).toHaveBeenCalledWith('sudo-password\r')
+  })
+
+  it('closes the log when the shell ends or is disconnected', async () => {
+    const first = await connect()
+    first.stream.emit('close')
+    expect(untrackShell).toHaveBeenCalledWith(first.streamId)
+    const second = await connect()
+    await ipc.handlers.get('ssh:disconnect')?.(second.event, second.streamId)
+    expect(untrackShell).toHaveBeenCalledWith(second.streamId)
+  })
+})
+
 describe('ssh:connect for a saved session', () => {
   function sharedConn() {
     const client = new EventEmitter() as FakeSshClient
@@ -392,6 +423,8 @@ describe('ssh:connect for a saved session', () => {
     const streamId = await invokeConnect(event, { sessionId: 'saved-1', password: 'ignored' })
     expect(acquireSessionClient).toHaveBeenLastCalledWith('saved-1')
     expect(getOwnedSshClient(event as never, streamId)).toBe(conn.client)
+    // The log folder is named after the saved connection, whose own setting applies.
+    expect(trackShell).toHaveBeenLastCalledWith(streamId, event.sender, { label: 'Saved One', sessionId: 'saved-1' })
   })
 
   it('releases its hold when the shell closes, without ending the shared client', async () => {
