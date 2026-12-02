@@ -1,0 +1,40 @@
+name: Packaging check
+
+# Installs the Scoop manifest in bucket/ and validates the winget manifests in
+# packaging/winget, so a release's package entries are known to work before
+# they're submitted.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - bucket/**
+      - packaging/winget/**
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install with Scoop
+        shell: pwsh
+        run: |
+          Invoke-RestMethod get.scoop.sh -OutFile install-scoop.ps1
+          .\install-scoop.ps1 -RunAsAdmin
+          $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          scoop install ./bucket/noxed.json
+          $exe = "$env:USERPROFILE\scoop\apps\noxed\current\noxed.exe"
+          if (-not (Test-Path $exe)) { throw "noxed.exe not installed" }
+          $sig = Get-AuthenticodeSignature $exe
+          "noxed.exe: $($sig.Status)"
+          if ($sig.Status -ne 'Valid') { throw "noxed.exe signature $($sig.Status)" }
+          Get-ChildItem "$env:USERPROFILE\scoop\apps\noxed\current" | Select-Object -First 15 Name
+
+      - name: Validate winget manifests
+        shell: pwsh
+        run: |
+          winget validate --manifest packaging/winget/Meanski.noxed
