@@ -1,4 +1,4 @@
-# Spike build. FreeRDP 3 + WinPR 3 via pkg-config (brew install freerdp).
+# Dev build. FreeRDP 3 + WinPR 3 via pkg-config (brew install freerdp).
 # On Apple Silicon brew, the .pc files live under /opt/homebrew/lib/pkgconfig.
 
 PKG_CONFIG_PATH := $(shell brew --prefix)/lib/pkgconfig:$(PKG_CONFIG_PATH)
@@ -13,8 +13,10 @@ all: rdp-spike rdp-sidecar
 rdp-spike: spike.c
 	$(CC) $(CFLAGS) -o $@ spike.c $(LDFLAGS)
 
-rdp-sidecar: sidecar.c
-	$(CC) $(CFLAGS) -o $@ sidecar.c $(LDFLAGS)
+SIDECAR_SRC := sidecar.c sidecar_channels.c
+
+rdp-sidecar: $(SIDECAR_SRC) sidecar.h
+	$(CC) $(CFLAGS) -o $@ $(SIDECAR_SRC) $(LDFLAGS)
 
 # Production sidecar: statically linked against the minimal FreeRDP built by
 # build-freerdp-static.sh, so it ships with no Homebrew/dylib dependencies.
@@ -28,10 +30,10 @@ STATIC_LIBS := $(STATIC)/lib/libfreerdp-client3.a $(STATIC)/lib/libfreerdp3.a $(
                $(OPENSSL)/lib/libssl.a $(OPENSSL)/lib/libcrypto.a \
                $(JANSSON)/lib/libjansson.a
 
-rdp-sidecar-static: sidecar.c
+rdp-sidecar-static: $(SIDECAR_SRC) sidecar.h
 	$(CC) -Wall -Wextra -O2 \
 	  -I$(STATIC)/include/freerdp3 -I$(STATIC)/include/winpr3 \
-	  -o rdp-sidecar sidecar.c \
+	  -o rdp-sidecar $(SIDECAR_SRC) \
 	  $(STATIC_LIBS) -lz -lobjc \
 	  -framework CoreFoundation -framework Foundation -framework CoreServices \
 	  -framework Security -framework IOKit

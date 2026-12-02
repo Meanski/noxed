@@ -29,7 +29,7 @@ find_package(FreeRDP CONFIG REQUIRED)
 find_package(FreeRDP-Client CONFIG REQUIRED)
 find_package(WinPR CONFIG REQUIRED)
 
-add_executable(rdp-sidecar sidecar.c)
+add_executable(rdp-sidecar sidecar.c sidecar_channels.c)
 set_target_properties(rdp-sidecar PROPERTIES OUTPUT_NAME rdp-sidecar)
 
 target_link_libraries(rdp-sidecar PRIVATE freerdp freerdp-client winpr)

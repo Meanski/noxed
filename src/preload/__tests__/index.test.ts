@@ -378,6 +378,11 @@ describe('rdp', () => {
     expectInvoke(api.rdp.disconnect, ['rdp-1'], 'rdp:disconnect')
   })
 
+  it('forwards input and clipboard sync as one-way sends', () => {
+    expectSend(api.rdp.sendInput, ['rdp-1', 'rs 1920 1080'], 'rdp:input')
+    expectSend(api.rdp.syncClipboard, ['rdp-1'], 'rdp:clipboard-sync')
+  })
+
   it('subscriptions forward events and unsubscribe', () => {
     const pixels = new Uint8Array([1, 2, 3])
     expectSubscription(api.rdp.onFrame, 'rdp:frame', [

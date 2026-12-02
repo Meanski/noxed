@@ -62,3 +62,20 @@ export function scancodeFor(code: string): Scancode | null {
   if (code in extended) return { code: extended[code], extended: true }
   return null
 }
+
+// The sidecar's key down/up command for a scancode (see sidecar.c).
+export function keyCommand(down: boolean, sc: Scancode): string {
+  return `${down ? 'kd' : 'ku'} ${sc.code} ${sc.extended ? 1 : 0}`
+}
+
+const CTRL: Scancode = { code: base.ControlLeft, extended: false }
+const KEY_V: Scancode = { code: base.KeyV, extended: false }
+
+// Ctrl+V in the session: what a local paste (Cmd+V, the Edit menu) turns into
+// once the local clipboard text has been offered to the session.
+export const PASTE_CHORD: readonly string[] = [
+  keyCommand(true, CTRL),
+  keyCommand(true, KEY_V),
+  keyCommand(false, KEY_V),
+  keyCommand(false, CTRL),
+]

@@ -223,6 +223,7 @@ export function buildWindowApi() {
       connect: vi.fn().mockResolvedValue('rdp-1'),
       disconnect: vi.fn().mockResolvedValue(undefined),
       sendInput: vi.fn(),
+      syncClipboard: vi.fn(),
       onFrame: vi.fn().mockImplementation(unsub),
       onClose: vi.fn().mockImplementation(unsub),
     },

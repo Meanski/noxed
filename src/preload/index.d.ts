@@ -298,6 +298,7 @@ declare global {
         connect: (config: { host: string; port?: number; username: string; password: string; width?: number; height?: number }) => Promise<string>
         disconnect: (id: string) => Promise<void>
         sendInput: (id: string, line: string) => void
+        syncClipboard: (id: string) => void
         onFrame: (
           cb: (
             id: string,

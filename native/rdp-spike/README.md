@@ -1,37 +1,56 @@
-# RDP spike
+# RDP sidecar
 
-Throwaway proof-of-concept answering one question: **can noxed pull pixels out
-of FreeRDP from its own code?** (Option B — FreeRDP as a sidecar process,
-framebuffer streamed to a `<canvas>` pane.)
+The native half of noxed's RDP tab: a small FreeRDP 3 client that runs as a
+child process of the app. `src/main/ipc/rdp.ts` spawns it, and it
 
-It connects to an RDP host, lets FreeRDP's GDI compose frames into an in-memory
-BGRA buffer (no on-screen window), and on the first paint writes that buffer to
-a `.ppm`. If a real desktop image lands on disk, the rest is noxed's existing
-patterns: a sidecar like `src/main/ipc/localTerminal.ts`, an IPC stream, and a
-canvas pane.
+- streams the desktop to stdout as dirty rectangles (`NXF2` messages), which
+  the renderer blits onto a `<canvas>`;
+- takes pointer and keyboard input on stdin, one command per line;
+- resizes the session to the tab live through the Display Control channel
+  (`rs` command) when the server supports it; otherwise the canvas scales;
+- syncs text clipboard both ways over cliprdr (`ct` command in, `NXC1`
+  messages out), capped at 1 MiB.
+
+The full stdin/stdout protocol is documented at the top of `sidecar.c`.
+
+The folder keeps its original name because the release workflow and
+`electron-builder.yml` point at it.
+
+## Files
+
+- `sidecar.c` — connection, frame streaming, stdin reader, main loop
+- `sidecar_channels.c` — cliprdr (clipboard) and Display Control (resize)
+- `sidecar.h` — state shared between the two
+- `spike.c` — the original proof that pixels come out of libfreerdp: connects
+  once and writes the first frame to a `.ppm`
 
 ## Build
 
-Requires `freerdp` 3 (`brew install freerdp`) and `pkg-config`.
+Development build against Homebrew FreeRDP 3 (`brew install freerdp`, plus
+`pkg-config`):
 
 ```sh
-make
+make rdp-sidecar
 ```
 
-## Run
+Release builds are self-contained:
+
+- macOS: `./build-freerdp-static.sh && make rdp-sidecar-static` (a trimmed,
+  static FreeRDP; it keeps the cliprdr, drdynvc and disp channels)
+- Windows: CMake with vcpkg's static FreeRDP, see `CMakeLists.txt`
+
+## Run by hand
 
 ```sh
-./rdp-spike <host> <port> <user> <password> out.ppm
-open out.ppm   # Preview renders .ppm on macOS
+{ printf '%s\n' "$PASSWORD"; cat; } | ./rdp-sidecar <host> <port> <user> [width] [height] > frames.bin
 ```
 
-Example: `./rdp-spike 192.168.1.50 3389 Administrator 'hunter2' out.ppm`
+The session lasts while stdin stays open (here, until Ctrl+D), and lines
+typed after the password are input commands. Status and errors go to stderr;
+stdout is binary.
 
-## Status / next milestones
+## Not done yet
 
-- [x] Prove pixels come out of libfreerdp (this spike)
-- [ ] Stream frames + dirty rects over a pipe instead of writing to disk
-- [ ] Inject keyboard/mouse input back into the session
-- [ ] `src/main/ipc/rdp.ts` sidecar manager (model on `localTerminal.ts`)
-- [ ] `rdp` TabView + canvas pane in the renderer
-- [ ] Route through `tunnels.ts` for RDP-over-SSH-tunnel
+- Route through `tunnels.ts` for RDP over an SSH tunnel
+- An in-app certificate prompt (certificates are accepted for the session and
+  their fingerprint logged)

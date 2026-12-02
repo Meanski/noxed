@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Tab } from '../../store'
 import { useAppStore } from '../../store'
-import { scancodeFor, type Scancode } from './scancodes'
+import { useElementSize } from '../../lib/useElementSize'
+import { keyCommand, PASTE_CHORD, scancodeFor, type Scancode } from './scancodes'
+import { desktopSizeFor, FALLBACK_DESKTOP, fitSize, type Size } from './rdpLayout'
 
 // Interactive RDP desktop: the FreeRDP sidecar streams RGBA frames over IPC and
 // we blit each one to a canvas; mouse and keyboard events are translated to the
-// sidecar's stdin input grammar (see sidecar.c) and sent back.
-//
-// STATUS: connects, paints frames, surfaces connect/close errors, and forwards
-// pointer + keyboard input. No reconnect or live resize negotiation yet.
+// sidecar's stdin input grammar (see sidecar.c) and sent back. The session
+// follows the pane's size (Display Control) and the canvas is scaled to fit
+// whenever it doesn't. Clipboard text syncs both ways: main writes what is
+// copied in the session to the local clipboard, and we ask main to offer the
+// local clipboard to the session on focus and paste.
 
 type Status = 'connecting' | 'connected' | 'error' | 'closed'
 
@@ -20,6 +23,9 @@ const WHEEL_NOTCH_PX = 100
 const WHEEL_MODE_PX = [1, 40, 300]
 // React button (0=left, 1=middle, 2=right) → sidecar button (0=left, 1=right, 2=middle).
 const SIDECAR_BUTTON: Record<number, number> = { 0: 0, 1: 2, 2: 1 }
+// Wait for the pane to settle before asking the server to re-layout its
+// desktop; each resize re-activates the session.
+const RESIZE_DEBOUNCE_MS = 300
 
 export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -42,6 +48,10 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
   const [status, setStatus] = useState<Status>('connecting')
   const [message, setMessage] = useState<string>('')
   const [capturing, setCapturing] = useState(false)
+  // The remote desktop size, mirrored from the canvas backing store so the
+  // fit-to-pane style re-renders when a resize lands.
+  const [desktop, setDesktop] = useState<Size | null>(null)
+  const pane = useElementSize(containerRef)
 
   useEffect(() => {
     const session = sessions.find((s) => s.id === tab.sessionId)
@@ -71,6 +81,7 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
       if (canvas.width !== frame.descW || canvas.height !== frame.descH) {
         canvas.width = frame.descW
         canvas.height = frame.descH
+        setDesktop({ width: frame.descW, height: frame.descH })
       }
       const ctx = canvas.getContext('2d')
       if (!ctx) return
@@ -101,25 +112,16 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
           setMessage('No password saved for this connection. Edit it and add one.')
           return
         }
-        // Ask for a desktop matching the pane at *physical* pixel resolution so
-        // the image stays crisp on HiDPI/Retina displays. getBoundingClientRect
-        // reports CSS pixels, but the canvas backing store (and the screen) are
-        // devicePixelRatio times denser — requesting CSS-pixel dimensions made
-        // the sidecar send a half-resolution desktop that the canvas then
-        // upscaled, which is the "blurry RDP" everyone saw. Even numbers keep
-        // RDP codecs happy; clamp to the sidecar's 7680 ceiling; fall back to
-        // 1280×800 if the pane hasn't laid out yet.
         const rect = containerRef.current?.getBoundingClientRect()
-        const dpr = window.devicePixelRatio || 1
-        const toPixels = (css: number) => Math.min(7680, Math.max(2, Math.floor((css * dpr) / 2) * 2))
+        const size = (rect && desktopSizeFor(rect.width, rect.height, window.devicePixelRatio)) ?? FALLBACK_DESKTOP
         const id = await window.api.rdp.connect({
           host: session.host,
           // RDP connections store 3389; fall back for non-RDP hosts opened ad hoc.
           port: session.port || 3389,
           username: session.username,
           password,
-          width: rect && rect.width >= 640 ? toPixels(rect.width) : 1280,
-          height: rect && rect.height >= 480 ? toPixels(rect.height) : 800,
+          width: size.width,
+          height: size.height,
         })
         if (disposed) {
           // Component was unmounted while connect was in progress
@@ -152,6 +154,38 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
   const send = (line: string): void => {
     const id = rdpIdRef.current
     if (id) window.api.rdp.sendInput(id, line)
+  }
+
+  // Follow the pane: once it has been still for RESIZE_DEBOUNCE_MS, ask the
+  // session for a matching desktop. Servers without Display Control ignore
+  // this, and the canvas keeps scaling to fit instead.
+  useEffect(() => {
+    if (status !== 'connected') return
+    const target = desktopSizeFor(pane.width, pane.height, window.devicePixelRatio)
+    if (!target) return // hidden tab: keep the current desktop
+    const timer = setTimeout(() => {
+      const canvas = canvasRef.current
+      if (canvas && canvas.width === target.width && canvas.height === target.height) return
+      send(`rs ${target.width} ${target.height}`)
+    }, RESIZE_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pane.width, pane.height, status])
+
+  const syncClipboard = (): void => {
+    const id = rdpIdRef.current
+    if (id) window.api.rdp.syncClipboard(id)
+  }
+
+  // A local paste — Cmd+V (Cmd shortcuts stay local) or the Edit menu. Offer
+  // the local text first, then press Ctrl+V in the session so it pastes that
+  // text. If V is already held remotely, the user's own Ctrl+V was forwarded
+  // as keys and the session pastes on its own; a chord would paste twice.
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
+    e.preventDefault()
+    syncClipboard()
+    if (heldKeys.current.has('KeyV')) return
+    for (const line of PASTE_CHORD) send(line)
   }
 
   // Map a mouse event to desktop pixel coordinates. The canvas backing store is
@@ -232,7 +266,7 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
     if (!sc) return
     e.preventDefault()
     heldKeys.current.set(e.code, sc)
-    send(`kd ${sc.code} ${sc.extended ? 1 : 0}`)
+    send(keyCommand(true, sc))
   }
 
   // Release whatever was actually pressed remotely, even if Cmd went down in
@@ -242,14 +276,16 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
     if (!sc) return
     e.preventDefault()
     heldKeys.current.delete(e.code)
-    send(`ku ${sc.code} ${sc.extended ? 1 : 0}`)
+    send(keyCommand(false, sc))
   }
 
   const releaseHeldKeys = (): void => {
-    for (const sc of heldKeys.current.values()) send(`ku ${sc.code} ${sc.extended ? 1 : 0}`)
+    for (const sc of heldKeys.current.values()) send(keyCommand(false, sc))
     heldKeys.current.clear()
     setCapturing(false)
   }
+
+  const fitted = desktop && fitSize(pane, desktop)
 
   return (
     <div
@@ -276,8 +312,12 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
         aria-label="Remote desktop keyboard input"
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}
-        onFocus={() => setCapturing(true)}
+        onFocus={() => {
+          setCapturing(true)
+          syncClipboard()
+        }}
         onBlur={releaseHeldKeys}
+        onPaste={onPaste}
         autoComplete="off"
         spellCheck={false}
         className="absolute left-0 top-0 w-px h-px opacity-0 resize-none pointer-events-none"
@@ -308,9 +348,9 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
         onContextMenu={(e) => e.preventDefault()}
         style={{
           display: status === 'connected' ? 'block' : 'none',
-          maxWidth: '100%',
-          maxHeight: '100%',
-          objectFit: 'contain',
+          ...(fitted
+            ? { width: fitted.width, height: fitted.height }
+            : { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }),
           cursor: 'default',
         }}
       />

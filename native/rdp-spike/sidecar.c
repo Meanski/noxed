@@ -1,17 +1,20 @@
 /*
- * noxed RDP sidecar — the streaming sibling of spike.c.
+ * noxed RDP sidecar.
  *
- * Where spike.c dumps a single frame to disk to prove the pixel path, this
- * runs as a long-lived child process: it connects to an RDP host and writes
- * every composed frame to stdout as a length-prefixed BGRA blob. The Electron
- * main process (src/main/ipc/rdp.ts) spawns this, parses the framed stream, and
+ * A long-lived child process: it connects to an RDP host and writes every
+ * composed frame to stdout as a length-prefixed pixel blob. The Electron main
+ * process (src/main/ipc/rdp.ts) spawns this, parses the framed stream, and
  * forwards frames to a <canvas> in the renderer — the same shape as how
- * localTerminal.ts spawns node-pty and streams its output.
+ * localTerminal.ts spawns node-pty and streams its output. (spike.c next to it
+ * is the original one-frame-to-disk proof of the pixel path.)
  *
- * Output framing (stdout, binary, little-endian) — one message per DIRTY
- * RECTANGLE, not per full screen. Re-sending the whole desktop on every paint is
- * what made this unusably slow; RDP already tells us which rectangles changed
- * (the GDI invalid region), so we swizzle and emit only those:
+ * stdout is binary, little-endian, and carries two message types, each
+ * starting with a 4-byte magic.
+ *
+ * Frames — one message per DIRTY RECTANGLE, not per full screen. Re-sending
+ * the whole desktop on every paint is what made this unusably slow; RDP already
+ * tells us which rectangles changed (the GDI invalid region), so we swizzle and
+ * emit only those:
  *   magic   "NXF2"   (4 bytes)
  *   descW   u32      full desktop width  (canvas size — constant per session)
  *   descH   u32      full desktop height
@@ -19,6 +22,12 @@
  *   w, h    u32,u32  rectangle size
  *   dataLen u32      (== w * h * 4, tightly packed RGBA, no padding)
  *   data    dataLen bytes
+ * descW/descH change after a live resize (see "rs" below).
+ *
+ * Clipboard text copied in the session:
+ *   magic   "NXC1"   (4 bytes)
+ *   len     u32      byte length, 1..SIDECAR_CLIPBOARD_MAX_BYTES (1 MiB)
+ *   data    len bytes of UTF-8, no terminator
  *
  * The GDI surface is BGRA with a zero alpha channel; we swizzle to RGBA and
  * force alpha to 255 here so the renderer can hand the buffer straight to a
@@ -38,6 +47,13 @@
  *   kd <scancode> <ext>     key down     (RDP set-1 scancode; ext: 0/1)
  *   ku <scancode> <ext>     key up
  *   uc <down> <codepoint>   unicode key  (down: 1=press 0=release)
+ *   rs <width> <height>     resize the session to the given desktop size
+ *                           (200..8192; width is rounded down to even). Needs
+ *                           the server's Display Control channel; without it
+ *                           the request is ignored and the view scales.
+ *   ct <len>                clipboard text: exactly <len> raw UTF-8 bytes
+ *                           (no terminator, may contain newlines) follow the
+ *                           line. Offered to the session as CF_UNICODETEXT.
  *
  * Usage: rdp-sidecar <host> <port> <user> [width] [height]
  * The password is read as the first line of stdin so it never appears in the
@@ -54,8 +70,6 @@
 #include <fcntl.h>
 #endif
 
-#include <freerdp/freerdp.h>
-#include <freerdp/client.h>
 #include <freerdp/error.h>
 #include <freerdp/input.h>
 #include <freerdp/gdi/gdi.h>
@@ -64,14 +78,9 @@
 #include <winpr/thread.h>
 #include <winpr/wlog.h>
 
-typedef struct
-{
-	rdpContext context;
-	BYTE* packed; /* scratch buffer for stride-stripped BGRA */
-	size_t packedCap;
-} SidecarContext;
+#include "sidecar.h"
 
-static void write_u32_le(BYTE* p, UINT32 v)
+void sidecar_write_u32_le(BYTE* p, UINT32 v)
 {
 	p[0] = (BYTE)(v & 0xFF);
 	p[1] = (BYTE)((v >> 8) & 0xFF);
@@ -148,13 +157,13 @@ static BOOL emit_rect(SidecarContext* ctx, const rdpGdi* gdi, UINT32 x, UINT32 y
 
 	BYTE header[32];
 	memcpy(header, "NXF2", 4);
-	write_u32_le(header + 4, (UINT32)gdi->width);
-	write_u32_le(header + 8, (UINT32)gdi->height);
-	write_u32_le(header + 12, x);
-	write_u32_le(header + 16, y);
-	write_u32_le(header + 20, w);
-	write_u32_le(header + 24, h);
-	write_u32_le(header + 28, (UINT32)dataLen);
+	sidecar_write_u32_le(header + 4, (UINT32)gdi->width);
+	sidecar_write_u32_le(header + 8, (UINT32)gdi->height);
+	sidecar_write_u32_le(header + 12, x);
+	sidecar_write_u32_le(header + 16, y);
+	sidecar_write_u32_le(header + 20, w);
+	sidecar_write_u32_le(header + 24, h);
+	sidecar_write_u32_le(header + 28, (UINT32)dataLen);
 
 	if (fwrite(header, 1, sizeof(header), stdout) != sizeof(header))
 		return FALSE;
@@ -238,12 +247,12 @@ static BOOL sidecar_end_paint(rdpContext* context)
 /* Certificate handling. The default client callbacks
  * (client_cli_verify_certificate_ex) are interactive: they print the cert
  * details to *stdout* — corrupting the binary frame channel — and then read a
- * Y/N answer from *stdin*, which rdp.ts closes right after the password. The
- * EOF rejects the certificate, so any host not already in
- * ~/.config/freerdp/known_hosts2 failed to connect. This was the "works some
- * of the time" bug: only hosts trusted during earlier interactive testing
- * connected, and they broke again whenever Windows rotated its self-signed
- * cert.
+ * Y/N answer from *stdin*, which carries the password and then our input
+ * grammar, never an answer. Back when rdp.ts closed stdin after the password,
+ * the EOF rejected the certificate, so any host not already in
+ * ~/.config/freerdp/known_hosts2 failed to connect: only hosts trusted during
+ * earlier interactive testing connected, and they broke again whenever Windows
+ * rotated its self-signed cert.
  *
  * Windows RDP hosts almost universally present self-signed certs, so we
  * accept for the session (return 2 = temporary trust: nothing persisted, no
@@ -317,32 +326,51 @@ static const char* connect_error_message(UINT32 code)
 	}
 }
 
+/* A live resize (Display Control) or a server-initiated one re-activates the
+ * session with a new desktop size; the GDI framebuffer has to follow it before
+ * the next paint. Frames then carry the new descW/descH. */
+static BOOL sidecar_desktop_resize(rdpContext* context)
+{
+	rdpSettings* settings = context->settings;
+	return gdi_resize(context->gdi, freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth),
+	                  freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight));
+}
+
+static BOOL sidecar_pre_connect(freerdp* instance)
+{
+	return sidecar_channels_subscribe(instance->context);
+}
+
 static BOOL sidecar_post_connect(freerdp* instance)
 {
 	if (!gdi_init(instance, PIXEL_FORMAT_BGRA32))
 		return FALSE;
 	instance->context->update->EndPaint = sidecar_end_paint;
+	instance->context->update->DesktopResize = sidecar_desktop_resize;
 	fprintf(stderr, "[sidecar] connected, streaming frames\n");
 	return TRUE;
 }
 
 static BOOL sidecar_client_new(freerdp* instance, rdpContext* context)
 {
-	(void)context;
+	instance->PreConnect = sidecar_pre_connect;
 	instance->PostConnect = sidecar_post_connect;
 	/* Replace the interactive CLI cert prompts (stdout/stdin) — see
 	 * sidecar_verify_certificate above. */
 	instance->VerifyCertificateEx = sidecar_verify_certificate;
 	instance->VerifyChangedCertificateEx = sidecar_verify_changed_certificate;
-	return TRUE;
+	/* Up before the connect: channel callbacks can fire during it. */
+	return sidecar_shared_init(&((SidecarContext*)context)->shared);
 }
 
 static void sidecar_client_free(freerdp* instance, rdpContext* context)
 {
 	(void)instance;
 	SidecarContext* ctx = (SidecarContext*)context;
-	if (ctx)
-		free(ctx->packed);
+	if (!ctx)
+		return;
+	free(ctx->packed);
+	sidecar_shared_free(&ctx->shared);
 }
 
 static int sidecar_client_start(rdpContext* context)
@@ -378,25 +406,6 @@ static int sidecar_entry(RDP_CLIENT_ENTRY_POINTS* pEntryPoints)
  * transport is not safe to write from two threads). The reader never touches the
  * rdpContext — on EOF it just sets `eof` and wakes the main thread, which owns
  * teardown. */
-typedef struct
-{
-	UINT16 type;  /* 0=pointer, 1=keyboard scancode, 2=unicode */
-	UINT16 flags; /* PTR_FLAGS_* or KBD_FLAGS_* */
-	UINT16 a;     /* pointer x | scancode | codepoint */
-	UINT16 b;     /* pointer y */
-} InputEvent;
-
-#define INPUT_QUEUE_CAP 2048
-
-typedef struct
-{
-	CRITICAL_SECTION lock;
-	HANDLE wake;
-	InputEvent items[INPUT_QUEUE_CAP];
-	size_t head;
-	size_t tail;
-	BOOL eof;
-} InputQueue;
 
 /* Encode a signed wheel rotation into PTR_FLAGS_WHEEL[_NEGATIVE] + magnitude.
  * Mirror of FreeRDP's decode (client/common/client.c): a negative rotation is
@@ -432,7 +441,7 @@ static BOOL parse_input_line(const char* line, InputEvent* out)
 
 	if (strcmp(verb, "mv") == 0)
 	{
-		out->type = 0;
+		out->type = SIDECAR_EV_POINTER;
 		out->flags = PTR_FLAGS_MOVE;
 		out->a = (UINT16)a;
 		out->b = (UINT16)b;
@@ -448,7 +457,7 @@ static BOOL parse_input_line(const char* line, InputEvent* out)
 			case 2: flags |= PTR_FLAGS_BUTTON3; break; /* middle */
 			default: return FALSE;
 		}
-		out->type = 0;
+		out->type = SIDECAR_EV_POINTER;
 		out->flags = flags;
 		out->a = (UINT16)a;
 		out->b = (UINT16)b;
@@ -456,7 +465,7 @@ static BOOL parse_input_line(const char* line, InputEvent* out)
 	}
 	if (strcmp(verb, "mw") == 0)
 	{
-		out->type = 0;
+		out->type = SIDECAR_EV_POINTER;
 		out->flags = encode_wheel(c);
 		out->a = (UINT16)a;
 		out->b = (UINT16)b;
@@ -467,7 +476,7 @@ static BOOL parse_input_line(const char* line, InputEvent* out)
 		UINT16 flags = (verb[1] == 'd') ? KBD_FLAGS_DOWN : KBD_FLAGS_RELEASE;
 		if (b)
 			flags |= KBD_FLAGS_EXTENDED; /* b = extended flag */
-		out->type = 1;
+		out->type = SIDECAR_EV_KEY;
 		out->flags = flags;
 		out->a = (UINT16)(a & 0xFF); /* scancode */
 		out->b = 0;
@@ -475,18 +484,88 @@ static BOOL parse_input_line(const char* line, InputEvent* out)
 	}
 	if (strcmp(verb, "uc") == 0)
 	{
-		out->type = 2;
+		out->type = SIDECAR_EV_UNICODE;
 		out->flags = a ? KBD_FLAGS_DOWN : KBD_FLAGS_RELEASE; /* a = down flag */
 		out->a = (UINT16)b;                                  /* b = codepoint */
 		out->b = 0;
 		return TRUE;
 	}
+	if (strcmp(verb, "rs") == 0)
+	{
+		/* MS-RDPEDISP monitor bounds; the width must be even. */
+		if (n != 3 || a < DISPLAY_CONTROL_MIN_MONITOR_WIDTH ||
+		    a > DISPLAY_CONTROL_MAX_MONITOR_WIDTH || b < DISPLAY_CONTROL_MIN_MONITOR_HEIGHT ||
+		    b > DISPLAY_CONTROL_MAX_MONITOR_HEIGHT)
+			return FALSE;
+		out->type = SIDECAR_EV_RESIZE;
+		out->flags = 0;
+		out->a = (UINT16)(a & ~1);
+		out->b = (UINT16)b;
+		return TRUE;
+	}
 	return FALSE;
+}
+
+/* Caller holds the lock. When the queue is full (a burst of moves) the newest
+ * event is dropped; the next absolute move/position corrects it anyway. */
+static void enqueue_locked(SidecarShared* s, const InputEvent* ev)
+{
+	const size_t next = (s->tail + 1) % INPUT_QUEUE_CAP;
+	if (next == s->head)
+		return;
+	s->items[s->tail] = *ev;
+	s->tail = next;
+}
+
+/* Reads the payload of a "ct <len>" line. Queuing a marker (rather than
+ * announcing straight away) keeps it ordered with the keystrokes around it, so
+ * a paste chord sent right after reaches the session after the new text.
+ * Returns FALSE on EOF. */
+static BOOL read_clipboard_text(SidecarShared* s, const char* line)
+{
+	char* end = NULL;
+	const unsigned long len = strtoul(line + 3, &end, 10);
+	if (end == line + 3 || *end != '\n')
+		return TRUE; /* malformed header: no reliable length to consume */
+
+	if (len == 0 || len > SIDECAR_CLIPBOARD_MAX_BYTES)
+	{
+		/* rdp.ts never sends this; skip the bytes to stay in sync. */
+		for (unsigned long i = 0; i < len; i++)
+			if (fgetc(stdin) == EOF)
+				return FALSE;
+		return TRUE;
+	}
+
+	char* text = malloc(len + 1);
+	if (!text)
+	{
+		for (unsigned long i = 0; i < len; i++)
+			if (fgetc(stdin) == EOF)
+				return FALSE;
+		return TRUE;
+	}
+	if (fread(text, 1, len, stdin) != len)
+	{
+		free(text);
+		return FALSE;
+	}
+	text[len] = '\0';
+
+	const InputEvent marker = { SIDECAR_EV_CLIPBOARD, 0, 0, 0 };
+	EnterCriticalSection(&s->lock);
+	free(s->localPending);
+	s->localPending = text;
+	s->localPendingLen = len;
+	enqueue_locked(s, &marker);
+	LeaveCriticalSection(&s->lock);
+	SetEvent(s->wake);
+	return TRUE;
 }
 
 static DWORD WINAPI input_reader_thread(LPVOID arg)
 {
-	InputQueue* q = (InputQueue*)arg;
+	SidecarShared* s = (SidecarShared*)arg;
 	char line[256];
 	while (fgets(line, sizeof(line), stdin))
 	{
@@ -499,53 +578,61 @@ static DWORD WINAPI input_reader_thread(LPVOID arg)
 				;
 			continue;
 		}
+		if (strncmp(line, "ct ", 3) == 0)
+		{
+			if (!read_clipboard_text(s, line))
+				break;
+			continue;
+		}
 		InputEvent ev;
 		if (!parse_input_line(line, &ev))
 			continue;
-		EnterCriticalSection(&q->lock);
-		const size_t next = (q->tail + 1) % INPUT_QUEUE_CAP;
-		if (next != q->head)
-		{
-			q->items[q->tail] = ev;
-			q->tail = next;
-		}
-		/* else: queue full (a burst of moves) — drop the newest; the next
-		 * absolute move/position corrects it anyway. */
-		LeaveCriticalSection(&q->lock);
-		SetEvent(q->wake);
+		EnterCriticalSection(&s->lock);
+		enqueue_locked(s, &ev);
+		LeaveCriticalSection(&s->lock);
+		SetEvent(s->wake);
 	}
 	/* stdin closed: the parent went away. Let the main thread tear down. */
-	EnterCriticalSection(&q->lock);
-	q->eof = TRUE;
-	LeaveCriticalSection(&q->lock);
-	SetEvent(q->wake);
+	EnterCriticalSection(&s->lock);
+	s->eof = TRUE;
+	LeaveCriticalSection(&s->lock);
+	SetEvent(s->wake);
 	return 0;
 }
 
-/* Drain every queued event and inject it. Main thread only. */
-static void drain_input(rdpContext* context, InputQueue* q)
+/* Drain every queued event and act on it. Main thread only. */
+static void drain_input(SidecarContext* ctx)
 {
-	rdpInput* input = context->input;
+	SidecarShared* s = &ctx->shared;
+	rdpInput* input = ctx->common.context.input;
 	for (;;)
 	{
 		InputEvent ev;
-		EnterCriticalSection(&q->lock);
-		if (q->head == q->tail)
+		EnterCriticalSection(&s->lock);
+		if (s->head == s->tail)
 		{
-			LeaveCriticalSection(&q->lock);
-			return;
+			LeaveCriticalSection(&s->lock);
+			break;
 		}
-		ev = q->items[q->head];
-		q->head = (q->head + 1) % INPUT_QUEUE_CAP;
-		LeaveCriticalSection(&q->lock);
+		ev = s->items[s->head];
+		s->head = (s->head + 1) % INPUT_QUEUE_CAP;
+		LeaveCriticalSection(&s->lock);
 
 		switch (ev.type)
 		{
-			case 0: freerdp_input_send_mouse_event(input, ev.flags, ev.a, ev.b); break;
-			case 1: freerdp_input_send_keyboard_event(input, ev.flags, (UINT8)ev.a); break;
-			case 2: freerdp_input_send_unicode_keyboard_event(input, ev.flags, ev.a); break;
+			case SIDECAR_EV_POINTER: freerdp_input_send_mouse_event(input, ev.flags, ev.a, ev.b); break;
+			case SIDECAR_EV_KEY: freerdp_input_send_keyboard_event(input, ev.flags, (UINT8)ev.a); break;
+			case SIDECAR_EV_UNICODE: freerdp_input_send_unicode_keyboard_event(input, ev.flags, ev.a); break;
+			case SIDECAR_EV_RESIZE:
+				ctx->resizeW = ev.a;
+				ctx->resizeH = ev.b;
+				break;
+			case SIDECAR_EV_CLIPBOARD: sidecar_clipboard_announce_local(ctx); break;
+			default: break;
 		}
 	}
+	/* Covers text whose marker was dropped by a full queue. */
+	sidecar_clipboard_announce_local(ctx);
 }
 
 int main(int argc, char* argv[])
@@ -558,9 +645,11 @@ int main(int argc, char* argv[])
 	}
 
 #ifdef _WIN32
-	/* stdout defaults to text mode on Windows and translates \n -> \r\n,
-	 * which corrupts the binary frame stream. */
+	/* stdio defaults to text mode on Windows: stdout would translate \n ->
+	 * \r\n inside the binary frame stream, and stdin would drop the \r of
+	 * clipboard text (and stop at 0x1A), breaking the "ct" byte count. */
 	_setmode(_fileno(stdout), _O_BINARY);
+	_setmode(_fileno(stdin), _O_BINARY);
 #endif
 
 	const char* host = argv[1];
@@ -589,9 +678,7 @@ int main(int argc, char* argv[])
 		fprintf(stderr, "[sidecar] failed to read password from stdin\n");
 		return 2;
 	}
-	/* Remove trailing newline */
-	size_t len = strlen(pass);
-	if (len > 0 && pass[len - 1] == '\n') pass[len - 1] = '\0';
+	pass[strcspn(pass, "\r\n")] = '\0';
 
 	quiet_wlog_to_stderr();
 
@@ -629,32 +716,30 @@ int main(int argc, char* argv[])
 	freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, height);
 	freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
 
-	/* The static FreeRDP we ship is trimmed: channel addins (rdpgfx, rdpdr,
-	 * rdpsnd, cliprdr, ...) are not built in. FreeRDP's defaults still enable
-	 * the features backed by those channels, so freerdp_client_load_addins
-	 * tries to load them, fails, and pre-connect aborts before a TCP
-	 * connection is even attempted. Turn every channel-backed feature off —
-	 * this viewer is a plain GDI framebuffer and needs none of them. */
+	/* This viewer is a plain GDI framebuffer, so every channel-backed feature
+	 * is off except the two it uses: cliprdr (text clipboard) and Display
+	 * Control (live resize, carried over drdynvc). The static FreeRDP we ship
+	 * is trimmed (build-freerdp-static.sh), but it keeps cliprdr, drdynvc and
+	 * disp. freerdp_client_load_addins only loads channels compiled into the
+	 * library, so a build without them connects anyway, minus the feature. */
 	freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, FALSE);
 	freerdp_settings_set_bool(settings, FreeRDP_NetworkAutoDetect, FALSE);
 	freerdp_settings_set_bool(settings, FreeRDP_SupportHeartbeatPdu, FALSE);
 	freerdp_settings_set_bool(settings, FreeRDP_SupportMultitransport, FALSE);
 	freerdp_settings_set_bool(settings, FreeRDP_DeviceRedirection, FALSE);
-	freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE);
+	freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, TRUE);
 	freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
 	freerdp_settings_set_bool(settings, FreeRDP_AudioCapture, FALSE);
-	freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, FALSE);
+	freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
 	freerdp_settings_set_bool(settings, FreeRDP_SupportGeometryTracking, FALSE);
 	freerdp_settings_set_bool(settings, FreeRDP_SupportVideoOptimized, FALSE);
 	freerdp_settings_set_bool(settings, FreeRDP_MultiTouchInput, FALSE);
 
 	freerdp* instance = context->instance;
-
+	SidecarContext* ctx = (SidecarContext*)context;
+	SidecarShared* shared = &ctx->shared;
 	/* Declared before the connect so the failure `goto cleanup` doesn't jump
-	 * over an initialized declaration; the input thread is only started once we
-	 * know the session (and context->input) is live. */
-	InputQueue inq;
-	memset(&inq, 0, sizeof(inq));
+	 * over an initialized declaration. */
 	HANDLE reader = NULL;
 
 	int rc = 0;
@@ -671,13 +756,12 @@ int main(int argc, char* argv[])
 		goto cleanup;
 	}
 
-	/* stdin is now the input channel. If the thread/event can't be created we
-	 * carry on view-only rather than failing the session. */
-	InitializeCriticalSection(&inq.lock);
-	inq.wake = CreateEvent(NULL, FALSE, FALSE, NULL); /* auto-reset */
-	if (inq.wake)
-		reader = CreateThread(NULL, 0, input_reader_thread, &inq, 0, NULL);
-	if (!inq.wake || !reader)
+	/* stdin is now the input channel; the reader starts only once the session
+	 * (and context->input) is live. If the thread can't be created we carry on
+	 * view-only rather than failing the session. The thread is a daemon,
+	 * reclaimed on process exit. */
+	reader = CreateThread(NULL, 0, input_reader_thread, shared, 0, NULL);
+	if (!reader)
 		fprintf(stderr, "[sidecar] input channel unavailable — view-only\n");
 
 	while (!freerdp_shall_disconnect_context(context))
@@ -692,11 +776,11 @@ int main(int argc, char* argv[])
 			break;
 		}
 
-		DWORD total = count;
-		if (inq.wake)
-			handles[total++] = inq.wake;
+		handles[count] = shared->wake;
 
-		DWORD status = WaitForMultipleObjects(total, handles, FALSE, INFINITE);
+		/* Normally wait indefinitely; a throttled resize sets a deadline. */
+		const DWORD timeout = sidecar_resize_pump(ctx);
+		DWORD status = WaitForMultipleObjects(count + 1, handles, FALSE, timeout);
 		if (status == WAIT_FAILED)
 		{
 			fprintf(stderr, "[sidecar] wait failed\n");
@@ -704,17 +788,23 @@ int main(int argc, char* argv[])
 			break;
 		}
 
-		/* Inject any queued input on this (main) thread, then notice a closed
-		 * stdin (parent gone). */
-		drain_input(context, &inq);
-		if (inq.eof)
+		/* Inject any queued input on this (main) thread, ship clipboard text
+		 * copied in the session, then notice a closed stdin (parent gone). */
+		drain_input(ctx);
+		if (!sidecar_clipboard_flush_remote(ctx))
+		{
+			fprintf(stderr, "[sidecar] stdout write failed, disconnecting\n");
+			break;
+		}
+		EnterCriticalSection(&shared->lock);
+		const BOOL eof = shared->eof;
+		LeaveCriticalSection(&shared->lock);
+		if (eof)
 			break;
 
 		if (!freerdp_check_event_handles(context))
 			break;
 	}
-
-	(void)reader; /* daemon thread; reclaimed on process exit */
 
 	/* If the server ended the session, surface why instead of a silent drop.
 	 * A deliberate sign-out/disconnect is a normal end; everything else

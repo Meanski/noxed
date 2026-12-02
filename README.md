@@ -80,6 +80,7 @@ tool, not the golden standard when it comes to software development. If you want
 **RDP**
 - Remote desktop to Windows machines in a tab, with keyboard and mouse input,
   through a self-contained FreeRDP sidecar (macOS and Windows; nothing extra to install)
+- The remote desktop resizes with the tab, and copied text syncs both ways
 
 **Databases & Redis**
 - PostgreSQL, MySQL, MariaDB, SQL Server, and SQLite: schema browser, query editor with history,

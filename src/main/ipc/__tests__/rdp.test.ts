@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn(), on: vi.fn() },
+  clipboard: { readText: vi.fn(), writeText: vi.fn() },
 }))
 vi.mock('node:child_process', () => ({
   spawn: vi.fn(),
@@ -14,10 +15,17 @@ vi.mock('@electron-toolkit/utils', () => ({
   is: { dev: true },
 }))
 
-import { ipcMain } from 'electron'
+import { clipboard, ipcMain } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { registerRdpHandlers, disposeRdpSessionsForSender } from '../rdp'
+import {
+  registerRdpHandlers,
+  disposeRdpSessionsForSender,
+  isValidInputLine,
+  encodeClipboardCommand,
+  decodeRemoteClipboard,
+  MAX_CLIPBOARD_BYTES,
+} from '../rdp'
 import { ValidationError, NotFoundError, OwnershipError, ConnectionError } from '../errors'
 
 registerRdpHandlers()
@@ -50,12 +58,14 @@ class FakeProc extends EventEmitter {
 }
 
 interface FakeEvent {
-  sender: { id: number; isDestroyed: () => boolean; send: Mock }
+  sender: { id: number; isDestroyed: () => boolean; isFocused: Mock; send: Mock }
 }
 
 let senderSeq = 1
 function makeEvent(destroyed = false): FakeEvent {
-  return { sender: { id: senderSeq++, isDestroyed: () => destroyed, send: vi.fn() } }
+  return {
+    sender: { id: senderSeq++, isDestroyed: () => destroyed, isFocused: vi.fn(() => true), send: vi.fn() },
+  }
 }
 
 const VALID_CONFIG = { host: 'rdp.example.com', username: 'admin', password: 'secret' }
@@ -89,9 +99,24 @@ function frame(
   return Buffer.concat([head, data])
 }
 
+/** Builds an NXC1 clipboard message: 8-byte header + UTF-8 payload. A
+ *  `declaredLen` overrides the header length to model a lying sidecar. */
+function clip(payload: string | Buffer, declaredLen?: number): Buffer {
+  const data = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : payload
+  const head = Buffer.alloc(8)
+  head.write('NXC1', 0, 'ascii')
+  head.writeUInt32LE(declaredLen ?? data.length, 4)
+  return Buffer.concat([head, data])
+}
+
+/** Lets queued promise callbacks (the async clipboard read) run. */
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   ;(existsSync as Mock).mockReturnValue(true)
+  ;(clipboard.readText as Mock).mockReset().mockResolvedValue('')
+  ;(clipboard.writeText as Mock).mockReset().mockResolvedValue(undefined)
 })
 
 describe('rdp:connect validation', () => {
@@ -120,7 +145,7 @@ describe('rdp:connect validation', () => {
   it('clamps out-of-range port, width, and height', () => {
     connect({ ...VALID_CONFIG, port: 99_999, width: 100, height: 100_000 })
     const [, args] = (spawn as Mock).mock.calls.at(-1)!
-    expect(args).toEqual(['rdp.example.com', '65535', 'admin', '640', '7680'])
+    expect(args).toEqual(['rdp.example.com', '65535', 'admin', '200', '7680'])
   })
 
   it('writes the password to stdin and keeps it open for input', () => {
@@ -153,6 +178,8 @@ describe('rdp:input', () => {
     ['non-numeric argument', 'mv a 2'],
     ['oversized number', 'mv 1234567 2'],
     ['non-ASCII padding', '\u0800'.repeat(85) + 'mv 1 2'],
+    ['clipboard text, which only main composes', 'ct 5'],
+    ['a resize below the minimum desktop', 'rs 199 600'],
   ])('drops a line that does not match the input grammar (%s)', (_label, line) => {
     const { proc, id, event } = connect()
     onHandler('rdp:input')(event, id, line)
@@ -161,7 +188,7 @@ describe('rdp:input', () => {
 
   it('accepts every verb in the grammar, including negative wheel deltas', () => {
     const { proc, id, event } = connect()
-    for (const line of ['md 1 2 0', 'mu 1 2 1', 'mw 5 5 -120', 'kd 72 1', 'ku 72 1', 'uc 1 233']) {
+    for (const line of ['md 1 2 0', 'mu 1 2 1', 'mw 5 5 -120', 'kd 72 1', 'ku 72 1', 'uc 1 233', 'rs 1920 1080']) {
       onHandler('rdp:input')(event, id, line)
       expect(proc.stdin.write).toHaveBeenLastCalledWith(line + '\n')
     }
@@ -355,5 +382,172 @@ describe('rdp:disconnect and session ownership', () => {
     expect(b.proc.kill).toHaveBeenCalled()
     expect(other.proc.kill).not.toHaveBeenCalled()
     handler('rdp:disconnect')(other.event, other.id) // still alive for its own sender
+  })
+})
+
+describe('isValidInputLine', () => {
+  it('accepts a resize within the desktop bounds', () => {
+    expect(isValidInputLine('rs 200 200')).toBe(true)
+    expect(isValidInputLine('rs 7680 7680')).toBe(true)
+  })
+
+  it.each([
+    ['too narrow', 'rs 199 800'],
+    ['too short', 'rs 800 199'],
+    ['wider than frames may be', 'rs 7681 800'],
+    ['negative', 'rs -800 600'],
+    ['missing height', 'rs 800'],
+    ['an extra number', 'rs 800 600 1'],
+  ])('rejects a resize that is %s', (_label, line) => {
+    expect(isValidInputLine(line)).toBe(false)
+  })
+
+  it('rejects non-strings', () => {
+    expect(isValidInputLine(undefined)).toBe(false)
+    expect(isValidInputLine(['mv 1 2'])).toBe(false)
+  })
+})
+
+describe('clipboard encoding', () => {
+  it('frames local text as a ct command with its UTF-8 byte length and CRLF line ends', () => {
+    expect(encodeClipboardCommand('a\nb\r\nc')!.toString('utf8')).toBe('ct 7\na\r\nb\r\nc')
+    expect(encodeClipboardCommand('é€')!.toString('utf8')).toBe('ct 5\né€')
+  })
+
+  it('drops NULs, which would cut the text short in the session', () => {
+    expect(encodeClipboardCommand('a\0b')!.toString('utf8')).toBe('ct 2\nab')
+  })
+
+  it('returns null for empty text and text over the cap', () => {
+    expect(encodeClipboardCommand('')).toBeNull()
+    expect(encodeClipboardCommand('\0')).toBeNull()
+    expect(encodeClipboardCommand('x'.repeat(MAX_CLIPBOARD_BYTES))).not.toBeNull()
+    expect(encodeClipboardCommand('x'.repeat(MAX_CLIPBOARD_BYTES + 1))).toBeNull()
+    // The cap applies after CRLF expansion.
+    expect(encodeClipboardCommand('x'.repeat(MAX_CLIPBOARD_BYTES - 1) + '\n')).toBeNull()
+  })
+
+  it('decodes session text as strict UTF-8 with local line ends', () => {
+    expect(decodeRemoteClipboard(Buffer.from('a\r\nb'), 'darwin')).toBe('a\nb')
+    expect(decodeRemoteClipboard(Buffer.from('a\r\nb'), 'win32')).toBe('a\r\nb')
+    expect(decodeRemoteClipboard(Buffer.from([0x61, 0xff, 0x62]), 'linux')).toBeNull()
+  })
+})
+
+describe('clipboard from the session (NXC1 on stdout)', () => {
+  it('writes the text to the local clipboard', () => {
+    const { proc, event } = connect()
+    proc.stdout.emit('data', clip('hello'))
+    expect(clipboard.writeText).toHaveBeenCalledWith('hello')
+    expect(event.sender.send).not.toHaveBeenCalled() // the renderer never sees it
+  })
+
+  it('buffers a message split across chunks and keeps frames around it', () => {
+    const { proc, event } = connect()
+    const stream = Buffer.concat([frame(1, 1), clip('split me'), frame(2, 1)])
+    proc.stdout.emit('data', stream.subarray(0, 40))
+    proc.stdout.emit('data', stream.subarray(40, 45))
+    expect(clipboard.writeText).not.toHaveBeenCalled()
+    proc.stdout.emit('data', stream.subarray(45))
+    expect(clipboard.writeText).toHaveBeenCalledWith('split me')
+    expect(event.sender.send).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['over the cap', MAX_CLIPBOARD_BYTES + 1],
+    ['zero', 0],
+  ])('rejects a declared length that is %s and resyncs to the next message', (_label, len) => {
+    const { proc, event } = connect()
+    proc.stdout.emit('data', Buffer.concat([clip('', len), frame(1, 1)]))
+    expect(clipboard.writeText).not.toHaveBeenCalled()
+    expect(event.sender.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops text that is not valid UTF-8 and carries on', () => {
+    const { proc, event } = connect()
+    proc.stdout.emit('data', Buffer.concat([clip(Buffer.from([0xc3, 0x28])), frame(1, 1)]))
+    expect(clipboard.writeText).not.toHaveBeenCalled()
+    expect(event.sender.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('resyncs past stray bytes to a clipboard message', () => {
+    const { proc } = connect()
+    proc.stdout.emit('data', Buffer.concat([Buffer.from('log noise'), clip('after noise')]))
+    expect(clipboard.writeText).toHaveBeenCalledWith('after noise')
+  })
+})
+
+describe('rdp:clipboard-sync', () => {
+  it('writes the local clipboard text to stdin as a ct command', async () => {
+    ;(clipboard.readText as Mock).mockResolvedValue('copied')
+    const { proc, id, event } = connect()
+    onHandler('rdp:clipboard-sync')(event, id)
+    await flush()
+    expect(proc.stdin.write).toHaveBeenLastCalledWith(Buffer.from('ct 6\ncopied'))
+  })
+
+  it('does not read the clipboard for a window that is not focused', async () => {
+    ;(clipboard.readText as Mock).mockResolvedValue('secret stuff')
+    const { proc, id, event } = connect()
+    event.sender.isFocused.mockReturnValue(false)
+    onHandler('rdp:clipboard-sync')(event, id)
+    await flush()
+    expect(clipboard.readText).not.toHaveBeenCalled()
+    expect(proc.stdin.write).toHaveBeenCalledTimes(1) // password only
+  })
+
+  it('ignores unknown and unowned sessions', async () => {
+    ;(clipboard.readText as Mock).mockResolvedValue('x')
+    const { proc, id } = connect()
+    expect(() => onHandler('rdp:clipboard-sync')(makeEvent(), id)).not.toThrow()
+    expect(() => onHandler('rdp:clipboard-sync')(makeEvent(), 42)).not.toThrow()
+    await flush()
+    expect(proc.stdin.write).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends nothing for empty or oversized text', async () => {
+    const { proc, id, event } = connect()
+    onHandler('rdp:clipboard-sync')(event, id)
+    ;(clipboard.readText as Mock).mockResolvedValue('x'.repeat(MAX_CLIPBOARD_BYTES + 1))
+    onHandler('rdp:clipboard-sync')(event, id)
+    await flush()
+    expect(proc.stdin.write).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not echo text back to the session it came from, or resend it', async () => {
+    const { proc, id, event } = connect()
+    proc.stdout.emit('data', clip('from remote'))
+    ;(clipboard.readText as Mock).mockResolvedValue('from remote')
+    onHandler('rdp:clipboard-sync')(event, id)
+    await flush()
+    expect(proc.stdin.write).toHaveBeenCalledTimes(1)
+
+    ;(clipboard.readText as Mock).mockResolvedValue('local')
+    onHandler('rdp:clipboard-sync')(event, id)
+    onHandler('rdp:clipboard-sync')(event, id)
+    await flush()
+    expect(proc.stdin.write).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps input sent after a sync behind the clipboard text', async () => {
+    ;(clipboard.readText as Mock).mockResolvedValue('paste me')
+    const { proc, id, event } = connect()
+    onHandler('rdp:clipboard-sync')(event, id)
+    onHandler('rdp:input')(event, id, 'kd 29 0')
+    await flush()
+    const writes = proc.stdin.write.mock.calls.map((c) => c[0].toString())
+    expect(writes).toEqual(['secret\n', 'ct 8\npaste me', 'kd 29 0\n'])
+    // Once the read settles, input goes straight through again.
+    onHandler('rdp:input')(event, id, 'ku 29 0')
+    expect(proc.stdin.write).toHaveBeenLastCalledWith('ku 29 0\n')
+  })
+
+  it('still delivers queued input when the clipboard read fails', async () => {
+    ;(clipboard.readText as Mock).mockRejectedValue(new Error('no clipboard'))
+    const { proc, id, event } = connect()
+    onHandler('rdp:clipboard-sync')(event, id)
+    onHandler('rdp:input')(event, id, 'mv 1 2')
+    await flush()
+    expect(proc.stdin.write).toHaveBeenLastCalledWith('mv 1 2\n')
   })
 })

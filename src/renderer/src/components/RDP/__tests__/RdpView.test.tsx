@@ -20,6 +20,21 @@ class FakeImageData {
   }
 }
 
+// jsdom has no ResizeObserver: capture the callback so tests can resize the pane.
+let resizeCb: ResizeObserverCallback | null = null
+class FakeResizeObserver {
+  constructor(cb: ResizeObserverCallback) {
+    resizeCb = cb
+  }
+  observe() {}
+  disconnect() {}
+}
+function resizePane(width: number, height: number) {
+  act(() => {
+    resizeCb?.([{ contentRect: { width, height } } as ResizeObserverEntry], {} as ResizeObserver)
+  })
+}
+
 type RdpFrame = { descW: number; descH: number; x: number; y: number; w: number; h: number; pixels: Uint8Array }
 type FrameCb = (id: string, frame: RdpFrame) => void
 type CloseCb = (id: string, error?: string) => void
@@ -69,9 +84,13 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => {})
   if (!(globalThis as any).ImageData) vi.stubGlobal('ImageData', FakeImageData)
   HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(ctxStub) as any
+  resizeCb = null
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
 })
 
 afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -102,6 +121,14 @@ describe('RdpView', () => {
       height: 800,
     })
     expect(screen.getByText('Connecting to RDP host…')).toBeTruthy()
+  })
+
+  it('connects at the pane size in physical pixels', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 901, height: 500 } as DOMRect)
+    vi.stubGlobal('devicePixelRatio', 2)
+    const { api } = setup()
+    await flushConnect(api)
+    expect(api.rdp.connect.mock.calls[0][0]).toMatchObject({ width: 1802, height: 1000 })
   })
 
   it('falls back to port 3389 when the session has no port', async () => {
@@ -263,6 +290,87 @@ describe('RdpView', () => {
       expect(api.rdp.sendInput).not.toHaveBeenCalled()
       fireEvent.wheel(canvas, { deltaY: 50, clientX: 10, clientY: 20 })
       expect(api.rdp.sendInput.mock.calls.map((c: unknown[]) => c[1])).toEqual(['mw 10 20 -120'])
+    })
+  })
+
+  describe('resize', () => {
+    async function connectedAt(w: number, h: number) {
+      const ctx = setup()
+      await flushConnect(ctx.api)
+      act(() => { ctx.getFrameCb()('rdp-1', fullFrame(w, h)) })
+      vi.useFakeTimers()
+      return { ...ctx, canvas: ctx.container.querySelector('canvas')! }
+    }
+    const sent = (api: WindowApiMock) => api.rdp.sendInput.mock.calls.map((c: unknown[]) => c[1])
+
+    it('asks the session to match the pane once it settles', async () => {
+      const { api } = await connectedAt(1280, 800)
+      resizePane(640, 480)
+      act(() => { vi.advanceTimersByTime(299) })
+      expect(sent(api)).toEqual([])
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(sent(api)).toEqual(['rs 640 480'])
+    })
+
+    it('sends only the last size of a burst', async () => {
+      const { api } = await connectedAt(1280, 800)
+      resizePane(500, 400)
+      act(() => { vi.advanceTimersByTime(100) })
+      resizePane(700, 500)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(sent(api)).toEqual(['rs 700 500'])
+    })
+
+    it('does nothing when the desktop already matches or the pane is hidden', async () => {
+      const { api } = await connectedAt(640, 480)
+      resizePane(640, 480)
+      resizePane(0, 0)
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(sent(api)).toEqual([])
+    })
+
+    it('scales the canvas to fit the pane, keeping the aspect ratio', async () => {
+      const { canvas } = await connectedAt(100, 50)
+      resizePane(400, 400)
+      expect(canvas.style.width).toBe('400px')
+      expect(canvas.style.height).toBe('200px')
+    })
+  })
+
+  describe('clipboard', () => {
+    async function connected() {
+      const ctx = setup()
+      await flushConnect(ctx.api)
+      act(() => { ctx.getFrameCb()('rdp-1', fullFrame(100, 100)) })
+      return { ...ctx, pane: screen.getByLabelText('Remote desktop keyboard input') }
+    }
+
+    it('offers the local clipboard to the session when the pane takes focus', async () => {
+      const { api, pane } = await connected()
+      fireEvent.focus(pane)
+      expect(api.rdp.syncClipboard).toHaveBeenCalledWith('rdp-1')
+    })
+
+    it('turns a local paste into a sync followed by Ctrl+V in the session', async () => {
+      const { api, pane } = await connected()
+      fireEvent.paste(pane)
+      expect(api.rdp.syncClipboard).toHaveBeenCalledWith('rdp-1')
+      expect(api.rdp.sendInput.mock.calls.map((c: unknown[]) => c[1])).toEqual([
+        'kd 29 0', 'kd 47 0', 'ku 47 0', 'ku 29 0',
+      ])
+      expect(api.rdp.syncClipboard.mock.invocationCallOrder[0]).toBeLessThan(
+        api.rdp.sendInput.mock.invocationCallOrder[0],
+      )
+    })
+
+    it('does not add a chord when Ctrl+V was already forwarded as keys', async () => {
+      const { api, pane } = await connected()
+      fireEvent.keyDown(pane, { code: 'ControlLeft' })
+      fireEvent.keyDown(pane, { code: 'KeyV' })
+      api.rdp.sendInput.mockClear()
+      fireEvent.paste(pane)
+      expect(api.rdp.syncClipboard).toHaveBeenCalled()
+      expect(api.rdp.sendInput).not.toHaveBeenCalled()
     })
   })
 })
