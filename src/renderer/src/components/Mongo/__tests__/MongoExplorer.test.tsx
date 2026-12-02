@@ -11,10 +11,10 @@ const order = (n: number) => ({
   display: JSON.stringify({ _id: { $oid: `65a00000000000000000000${n}` }, qty: n }),
 })
 
-function setup() {
+function setup(sessionOverrides: Record<string, unknown> = {}) {
   api = installWindowApi()
   api.mongo.find.mockResolvedValue({ documents: [order(1), order(2)], total: 3 })
-  const session = makeSession({ id: 'm1', type: 'database', dbType: 'mongodb', host: 'db.lan', port: 27017, username: 'app', authType: 'password', authSource: 'admin', sslMode: 'require' })
+  const session = makeSession({ id: 'm1', type: 'database', dbType: 'mongodb', host: 'db.lan', port: 27017, username: 'app', authType: 'password', authSource: 'admin', sslMode: 'require', ...sessionOverrides })
   const tab = makeTab({ id: 't1', sessionId: 'm1', view: 'mongo', status: 'idle' })
   seedStore({ sessions: [session], tabs: [tab], activeTabId: 't1', notifications: [] })
   return render(<MongoExplorer tab={tab} />)
@@ -34,6 +34,12 @@ describe('MongoExplorer', () => {
     expect(await screen.findByText('shop')).toBeTruthy()
     expect(api.mongo.connect).toHaveBeenCalledWith({ host: 'db.lan', port: 27017, username: 'app', password: 'pw', authSource: 'admin', srv: false, tls: true })
     expect(useAppStore.getState().tabs[0].status).toBe('connected')
+  })
+
+  it('connects through the saved SSH host when one is set', async () => {
+    setup({ host: 'localhost', sshHostId: 'bastion-1' })
+    expect(await screen.findByText('shop')).toBeTruthy()
+    expect(api.mongo.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', sshHostId: 'bastion-1' }))
   })
 
   it('browses a collection with a filter, sort and pages', async () => {

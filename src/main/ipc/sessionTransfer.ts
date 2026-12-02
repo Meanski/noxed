@@ -3,18 +3,28 @@ import type { Session } from './sessions'
 
 // Connection backup format: JSON with a version marker so future format
 // changes stay readable. Credentials never leave the OS keychain, so an
-// export contains connection settings only.
+// export contains connection settings only. Ids are local to one install, so
+// a "connect through SSH host" reference travels as the position of that SSH
+// connection in the file (sshHostIndex) and becomes an id again on import.
 
 export const SESSION_EXPORT_FORMAT = 'noxed-connections'
 export const SESSION_EXPORT_VERSION = 1
 
-export type ImportedSession = Omit<Session, 'id' | 'createdAt' | 'hasPassword'>
+export type ImportedSession = Omit<Session, 'id' | 'createdAt' | 'hasPassword' | 'sshHostId'> & {
+  /** Position, in the parsed list, of the SSH connection this one goes through. */
+  sshHostIndex?: number
+}
 
 const CONNECTION_TYPES = new Set(['ssh', 'sftp', 'database', 'kubernetes', 'redis'])
+const SSH_TYPES = new Set(['ssh', 'sftp'])
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024
 
 export function serializeSessions(sessions: Session[]): string {
-  const connections = sessions.map(({ id: _id, createdAt: _created, hasPassword: _hp, ...rest }) => rest)
+  const indexById = new Map(sessions.map((s, i) => [s.id, i]))
+  const connections = sessions.map(({ id: _id, createdAt: _created, hasPassword: _hp, sshHostId, ...rest }) => {
+    const sshHostIndex = sshHostId === undefined ? undefined : indexById.get(sshHostId)
+    return sshHostIndex === undefined ? rest : { ...rest, sshHostIndex }
+  })
   return JSON.stringify(
     {
       format: SESSION_EXPORT_FORMAT,
@@ -101,11 +111,77 @@ export function parseSessionsExport(json: string): ImportedSession[] {
     throw new ValidationError('Import file is not a noxed connections export')
   }
 
-  return doc.connections
-    .map(sanitizeConnection)
-    .filter((s): s is ImportedSession => s !== null)
+  const raw: unknown[] = doc.connections
+  const sanitized = raw.map(sanitizeConnection)
+  // Dropped entries shift positions, so references are renumbered to match.
+  const position: number[] = []
+  let kept = 0
+  for (const s of sanitized) position.push(s ? kept++ : -1)
+
+  const result: ImportedSession[] = []
+  sanitized.forEach((session, i) => {
+    if (!session) return
+    const ref = (raw[i] as Record<string, unknown>).sshHostIndex
+    const target = typeof ref === 'number' && Number.isInteger(ref) && ref !== i ? sanitized[ref] : undefined
+    if (target && SSH_TYPES.has(target.type ?? 'ssh')) session.sshHostIndex = position[ref as number]
+    result.push(session)
+  })
+  return result
 }
 
-export function connectionDedupKey(s: Pick<Session, 'type' | 'host' | 'port' | 'username' | 'contextName'>): string {
-  return [s.type ?? 'ssh', s.host, s.port, s.username ?? '', s.contextName ?? ''].join('|')
+type DedupFields = Pick<Session, 'type' | 'host' | 'port' | 'username' | 'contextName'>
+
+/**
+ * Identity of a connection for skipping duplicates on import. `via` is the
+ * key of the SSH host it goes through: localhost:5432 on two servers are two
+ * different databases.
+ */
+export function connectionDedupKey(s: DedupFields, via?: string): string {
+  const key = [s.type ?? 'ssh', s.host, s.port, s.username ?? '', s.contextName ?? ''].join('|')
+  return via ? `${key}|via:${via}` : key
+}
+
+/**
+ * Adds imported connections to the saved ones, skipping duplicates (of saved
+ * connections or earlier ones in the file) and turning SSH host positions
+ * back into ids, which may name a connection that was already saved.
+ */
+export function mergeImportedSessions<T extends Session>(
+  existing: T[],
+  incoming: ImportedSession[],
+  newId: () => string,
+  now: number,
+): { sessions: Array<T | Session>; imported: number; skipped: number } {
+  const byId = new Map(existing.map((s) => [s.id, s]))
+  const idByKey = new Map<string, string>()
+  for (const s of existing) {
+    const host = s.sshHostId ? byId.get(s.sshHostId) : undefined
+    idByKey.set(connectionDedupKey(s, host && connectionDedupKey(host)), s.id)
+  }
+
+  const idAt: string[] = []
+  const added: Array<{ session: Session; sshHostIndex?: number }> = []
+  incoming.forEach(({ sshHostIndex, ...conn }, i) => {
+    const host = sshHostIndex === undefined ? undefined : incoming[sshHostIndex]
+    const key = connectionDedupKey(conn, host && connectionDedupKey(host))
+    const known = idByKey.get(key)
+    if (known) {
+      idAt[i] = known
+      return
+    }
+    const session: Session = { ...conn, id: newId(), createdAt: now }
+    idAt[i] = session.id
+    idByKey.set(key, session.id)
+    added.push({ session, sshHostIndex })
+  })
+  // A second pass, because a reference may point further down the file.
+  for (const { session, sshHostIndex } of added) {
+    if (sshHostIndex !== undefined) session.sshHostId = idAt[sshHostIndex]
+  }
+
+  return {
+    sessions: [...existing, ...added.map((a) => a.session)],
+    imported: added.length,
+    skipped: incoming.length - added.length,
+  }
 }

@@ -38,6 +38,7 @@ vi.mock('mssql', () => {
 
 import { connectMssql } from '../dbMssql'
 import { ConnectionError } from '../errors'
+import type { SshHop } from '../sshHop'
 
 const config = { dbType: 'mssql' as const, host: 'sql.example.com', port: 1433, username: 'sa', password: 'pw', database: 'app', ssl: 'require' as const }
 const recordset = (rows: Record<string, unknown>[], names: string[]) =>
@@ -49,6 +50,24 @@ beforeEach(() => {
   fake.connectError = null
   fake.failInsert = false
   fake.respond = () => ({ recordset: undefined, rowsAffected: [0] })
+})
+
+describe('connectMssql through an SSH host', () => {
+  const hop = { listenLocally: vi.fn(async () => 40123) }
+
+  it('connects to the private loopback forward, naming the real server for TLS', async () => {
+    await connectMssql({ ...config, ssl: 'verify-full' }, hop as unknown as SshHop)
+    expect(hop.listenLocally).toHaveBeenCalled()
+    expect(fake.config).toMatchObject({ server: '127.0.0.1', port: 40123, options: { serverName: 'sql.example.com', trustServerCertificate: false } })
+  })
+
+  it('leaves the TLS name alone for an IP address or a direct connection', async () => {
+    await connectMssql({ ...config, host: '10.0.0.9' }, hop as unknown as SshHop)
+    expect((fake.config as { options: Record<string, unknown> }).options.serverName).toBeUndefined()
+    await connectMssql(config)
+    expect(fake.config).toMatchObject({ server: 'sql.example.com', port: 1433 })
+    expect((fake.config as { options: Record<string, unknown> }).options.serverName).toBeUndefined()
+  })
 })
 
 describe('connectMssql', () => {

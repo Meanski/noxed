@@ -27,6 +27,14 @@ export class ConnectionError extends Error {
   }
 }
 
+/** The SSH hop in front of a database or Redis failed, as opposed to the server behind it. */
+export class SshHopError extends ConnectionError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'SshHopError'
+  }
+}
+
 export class NotFoundError extends Error {
   constructor(resource: string) {
     super(`${resource} not found`)

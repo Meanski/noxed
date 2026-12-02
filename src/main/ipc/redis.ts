@@ -1,12 +1,15 @@
 import { ipcMain, IpcMainInvokeEvent } from 'electron'
-import Redis from 'ioredis'
+import Redis, { AbstractConnector } from 'ioredis'
 import { randomUUID } from 'node:crypto'
+import type { Socket } from 'node:net'
+import { openSshHop, parseSshHostId, type SshHop } from './sshHop'
 import { isBlockedRedisCommand, validateHost, validatePort } from './security'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 
 interface RedisEntry {
   client: Redis
   senderId: number
+  hop?: SshHop
   lastError?: string
 }
 
@@ -15,6 +18,32 @@ interface RedisConnectConfig {
   port: number
   password?: string
   db: number
+  sshHostId?: string
+}
+
+/**
+ * An ioredis connector that reaches Redis over the SSH hop: every connect
+ * (including ioredis's own reconnects) opens a fresh channel on the shared
+ * SSH connection instead of a TCP socket.
+ */
+export function sshHopConnector(hop: SshHop): new (options: unknown) => AbstractConnector {
+  return class SshHopConnector extends AbstractConnector {
+    constructor(options: unknown) {
+      super((options as { disconnectTimeout?: number }).disconnectTimeout ?? 2000)
+    }
+
+    async connect(): Promise<Socket> {
+      this.connecting = true
+      const socket = hop.socket()
+      // Before ioredis takes the socket, nothing else listens for its errors.
+      socket.once('error', (err) => { this.firstError = err })
+      // ioredis types its stream as a net.Socket; it only uses the stream
+      // methods and socket knobs ChannelSocket provides.
+      this.stream = socket as unknown as Socket
+      await socket.ready
+      return this.stream
+    }
+  }
 }
 
 const clients = new Map<string, RedisEntry>()
@@ -51,7 +80,7 @@ function validateConnectConfig(raw: unknown): RedisConnectConfig {
   if (!Number.isInteger(db) || db < 0 || db > 15) {
     throw new ValidationError('Invalid Redis database number (0-15)')
   }
-  return { host, port, password: c.password as string | undefined, db }
+  return { host, port, password: c.password as string | undefined, db, sshHostId: parseSshHostId(c.sshHostId) }
 }
 
 function requireOwnedClient(event: IpcMainInvokeEvent, rawId: unknown): RedisEntry {
@@ -68,13 +97,16 @@ function disposeClient(id: string): void {
   clients.delete(id)
   entry.client.removeAllListeners()
   entry.client.disconnect()
+  entry.hop?.close()
 }
 
 export function registerRedisHandlers(): void {
   ipcMain.handle('redis:connect', async (event, rawConfig: unknown) => {
     const config = validateConnectConfig(rawConfig)
     const id = randomUUID()
+    const hop = openSshHop(config.sshHostId, config.host, config.port)
     const client = new Redis({
+      Connector: hop ? sshHopConnector(hop) : undefined,
       host: config.host,
       port: config.port,
       password: config.password || undefined,
@@ -89,7 +121,7 @@ export function registerRedisHandlers(): void {
     })
 
     const senderId = event.sender.id
-    const entry: RedisEntry = { client, senderId }
+    const entry: RedisEntry = { client, senderId, hop }
 
     // ioredis emits 'error' for both connect failures and runtime errors. Without
     // a listener Node throws "Unhandled error event" and crashes the main process.
@@ -100,7 +132,15 @@ export function registerRedisHandlers(): void {
     } catch (err) {
       client.removeAllListeners()
       client.disconnect()
-      throw new ConnectionError(toMessage(err))
+      hop?.close()
+      throw hop ? hop.explain(err, 'Redis') : new ConnectionError(toMessage(err))
+    }
+    // The window closed while connecting, after its cleanup ran.
+    if (event.sender.isDestroyed()) {
+      client.removeAllListeners()
+      client.disconnect()
+      hop?.close()
+      throw new ConnectionError('The window closed while connecting')
     }
 
     clients.set(id, entry)

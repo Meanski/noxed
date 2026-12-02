@@ -73,6 +73,8 @@ export interface Session {
   // MongoDB: auth database, and mongodb+srv:// (DNS seed list) hosts
   authSource?: string
   mongoSrv?: boolean
+  // Databases and Redis: reach the server through this saved SSH connection
+  sshHostId?: string
   // Set by main process — indicates a credential exists in the OS keychain
   hasPassword?: boolean
   // Quick-connect session: lives only while its tabs are open, never saved

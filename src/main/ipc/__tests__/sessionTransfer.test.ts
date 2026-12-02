@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { serializeSessions, parseSessionsExport, connectionDedupKey } from '../sessionTransfer'
+import { serializeSessions, parseSessionsExport, connectionDedupKey, mergeImportedSessions } from '../sessionTransfer'
 import { ValidationError } from '../errors'
 import type { Session } from '../sessions'
 
@@ -220,5 +220,86 @@ describe('connectionDedupKey', () => {
     const otherUser = makeSession({ username: 'root' })
     expect(connectionDedupKey(ssh)).not.toBe(connectionDedupKey(sftp))
     expect(connectionDedupKey(ssh)).not.toBe(connectionDedupKey(otherUser))
+  })
+})
+
+describe('the "connect through SSH host" reference', () => {
+  const bastion = makeSession({ id: 'ssh-1', label: 'Bastion', host: 'bastion.example.com' })
+  const pg = makeSession({ id: 'db-1', label: 'Orders DB', type: 'database', dbType: 'postgresql', host: 'localhost', port: 5432, username: 'app', sshHostId: 'ssh-1' })
+  const ids = () => { let n = 0; return () => `new-${++n}` }
+
+  it('travels as the SSH connection\'s position in the file, never as a local id', () => {
+    const doc = JSON.parse(serializeSessions([pg, bastion]))
+    expect(doc.connections[0]).not.toHaveProperty('sshHostId')
+    expect(doc.connections[0].sshHostIndex).toBe(1)
+    expect(doc.connections[1]).not.toHaveProperty('sshHostIndex')
+  })
+
+  it('is dropped on export when the SSH connection is not part of it', () => {
+    const doc = JSON.parse(serializeSessions([pg]))
+    expect(doc.connections[0]).not.toHaveProperty('sshHostId')
+    expect(doc.connections[0]).not.toHaveProperty('sshHostIndex')
+  })
+
+  it('is renumbered on import when invalid entries before it are dropped', () => {
+    const json = JSON.stringify({ format: 'noxed-connections', connections: [
+      { label: 'broken' },
+      { type: 'database', host: 'localhost', port: 5432, username: 'app', sshHostIndex: 3 },
+      'junk',
+      { type: 'ssh', host: 'bastion.example.com', port: 22, username: 'deploy' },
+    ] })
+    const parsed = parseSessionsExport(json)
+    expect(parsed).toHaveLength(2)
+    expect(parsed[0].sshHostIndex).toBe(1)
+  })
+
+  it('is ignored on import unless it points at another SSH connection in the file', () => {
+    const json = JSON.stringify({ format: 'noxed-connections', connections: [
+      { type: 'redis', host: 'localhost', port: 6379, username: '', sshHostIndex: 1 },
+      { type: 'database', host: 'db.example.com', port: 5432, username: 'app', sshHostIndex: 0 },
+      { type: 'redis', host: 'cache', port: 6379, username: '', sshHostIndex: 2 },
+      { type: 'redis', host: 'cache2', port: 6379, username: '', sshHostIndex: 99 },
+      { type: 'redis', host: 'cache3', port: 6379, username: '', sshHostIndex: '3' },
+    ] })
+    for (const s of parseSessionsExport(json)) expect(s.sshHostIndex).toBeUndefined()
+  })
+
+  it('becomes the id of the imported SSH connection, even one further down the file', () => {
+    const incoming = parseSessionsExport(serializeSessions([pg, bastion]))
+    const { sessions, imported, skipped } = mergeImportedSessions([], incoming, ids(), 5)
+    expect({ imported, skipped }).toEqual({ imported: 2, skipped: 0 })
+    expect(sessions[0]).toMatchObject({ id: 'new-1', host: 'localhost', sshHostId: 'new-2', createdAt: 5 })
+    expect(sessions[1]).toMatchObject({ id: 'new-2', host: 'bastion.example.com' })
+    expect(sessions[1]).not.toHaveProperty('sshHostIndex')
+  })
+
+  it('points at the saved SSH connection when that one is skipped as a duplicate', () => {
+    const saved = makeSession({ id: 'mine', host: 'bastion.example.com' })
+    const incoming = parseSessionsExport(serializeSessions([pg, bastion]))
+    const { sessions, imported, skipped } = mergeImportedSessions([saved], incoming, ids(), 5)
+    expect({ imported, skipped }).toEqual({ imported: 1, skipped: 1 })
+    expect(sessions).toHaveLength(2)
+    expect(sessions[1]).toMatchObject({ host: 'localhost', sshHostId: 'mine' })
+  })
+
+  it('tells apart the same localhost database on two different SSH hosts', () => {
+    const other = makeSession({ id: 'ssh-2', host: 'other.example.com' })
+    const pgOther = { ...pg, id: 'db-2', sshHostId: 'ssh-2' }
+    const direct = { ...pg, id: 'db-3', sshHostId: undefined }
+    const incoming = parseSessionsExport(serializeSessions([bastion, other, pg, pgOther, direct]))
+    const { sessions, skipped } = mergeImportedSessions([], incoming, ids(), 5)
+    expect(skipped).toBe(0)
+    expect(sessions.map((s) => s.sshHostId)).toEqual([undefined, undefined, 'new-1', 'new-2', undefined])
+  })
+
+  it('still skips a database through SSH that is already saved through the same host', () => {
+    const incoming = parseSessionsExport(serializeSessions([pg, bastion]))
+    const { imported, skipped } = mergeImportedSessions([pg, bastion], incoming, ids(), 5)
+    expect({ imported, skipped }).toEqual({ imported: 0, skipped: 2 })
+  })
+
+  it('keeps the dedup key of direct connections unchanged', () => {
+    expect(connectionDedupKey(bastion)).toBe('ssh|bastion.example.com|22|deploy|')
+    expect(connectionDedupKey(pg, 'k')).toBe('database|localhost|5432|app||via:k')
   })
 })

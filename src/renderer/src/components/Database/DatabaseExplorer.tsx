@@ -109,7 +109,7 @@ export default function DatabaseExplorer({ tab }: Readonly<{ tab: Tab }>) {
         : null
       const id = await window.api.database.connect(session.dbType === 'sqlite'
         ? { dbType: 'sqlite', filePath: session.filePath }
-        : { dbType: session.dbType || 'postgresql', host: session.host, port: session.port, username: session.username || '', password: creds?.password, database: session.databaseName || session.host, ssl: session.sslMode })
+        : { dbType: session.dbType || 'postgresql', host: session.host, port: session.port, username: session.username || '', password: creds?.password, database: session.databaseName || session.host, ssl: session.sslMode, sshHostId: session.sshHostId })
       setClientId(id); clientRef.current = id; updateTab(tab.id, { status: 'connected' }); setConnecting(false)
       refreshTables(id)
     } catch (err: any) { setError(err?.message ?? 'Connection failed'); updateTab(tab.id, { status: 'error', errorMessage: err?.message }); setConnecting(false) }

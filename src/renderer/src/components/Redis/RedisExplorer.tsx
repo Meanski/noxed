@@ -61,6 +61,7 @@ export default function RedisExplorer({ tab }: Readonly<{ tab: Tab }>) {
         port: session.port || 6379,
         password: creds?.password || undefined,
         db: session.redisDb ?? 0,
+        sshHostId: session.sshHostId,
       })
       setClientId(id)
       clientRef.current = id

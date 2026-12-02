@@ -1,6 +1,8 @@
 import sql from 'mssql'
+import { isIP } from 'node:net'
 import { ConnectionError, toMessage } from './errors'
 import { quoteIdentifier, type CellValue } from './dbTransfer'
+import type { SshHop } from './sshHop'
 import { assembleSchema, valuesPlaceholders, type DbConnection, type ForeignKey, type QueryParam, type SchemaColumnRow, type ServerDbConfig } from './dbTypes'
 
 // SQL Server allows 2100 parameters per request; leave headroom.
@@ -16,10 +18,12 @@ function recordsetColumns(recordset: sql.IRecordSet<unknown> | undefined): strin
   return Object.values(recordset.columns).sort((a, b) => a.index - b.index).map((c) => c.name)
 }
 
-export async function connectMssql(config: ServerDbConfig): Promise<DbConnection> {
+export async function connectMssql(config: ServerDbConfig, hop?: SshHop): Promise<DbConnection> {
+  // tedious only dials TCP, so through SSH it connects to a private loopback
+  // forward instead.
+  const target = hop ? { server: '127.0.0.1', port: await hop.listenLocally() } : { server: config.host, port: config.port }
   const pool = new sql.ConnectionPool({
-    server: config.host,
-    port: config.port,
+    ...target,
     user: config.username,
     password: config.password,
     database: config.database,
@@ -29,6 +33,8 @@ export async function connectMssql(config: ServerDbConfig): Promise<DbConnection
       encrypt: config.ssl !== 'disable',
       // Only the verify modes check the certificate chain, matching pg/mysql.
       trustServerCertificate: config.ssl !== 'verify-ca' && config.ssl !== 'verify-full',
+      // Through the forward, TLS must still name (and verify) the real server.
+      serverName: hop && !isIP(config.host) ? config.host : undefined,
     },
   })
   pool.on('error', (err) => console.error(`[db:mssql] pool error: ${toMessage(err)}`))

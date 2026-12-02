@@ -11,6 +11,7 @@ import SshFields, { PasswordInput } from './SshFields'
 import { FormField, FormInput, storedPasswordPlaceholder } from './FormControls'
 import DatabaseFields, { defaultDatabasePort } from './DatabaseFields'
 import SshOptions from './SshOptions'
+import SshHostPicker, { reachableThroughSsh } from './SshHostPicker'
 
 interface K8sContextEntry {
   name: string
@@ -79,6 +80,7 @@ export default function AddConnectionModal({ onClose }: Props) {
     password: '',
     keyPath: '',
     jumpHostId: '',
+    sshHostId: '',
     group: pendingConnectionGroup ?? '',
     color: COLORS[0],
     tags: '',
@@ -111,6 +113,7 @@ export default function AddConnectionModal({ onClose }: Props) {
         password: editingSession.password ?? '',
         keyPath: editingSession.keyPath ?? '',
         jumpHostId: editingSession.jumpHostId ?? '',
+        sshHostId: editingSession.sshHostId ?? '',
         group: editingSession.group ?? '',
         color: editingSession.color ?? COLORS[0],
         tags: (editingSession.tags ?? []).join(', '),
@@ -227,6 +230,7 @@ export default function AddConnectionModal({ onClose }: Props) {
 
   const isSqlite = selectedType === 'database' && form.dbType === 'sqlite'
   const isMongo = selectedType === 'database' && form.dbType === 'mongodb'
+  const sshHostId = reachableThroughSsh(selectedType, form.dbType) && form.sshHostId ? form.sshHostId : undefined
 
   const mongoTarget = (host: string, port: number, password: string | undefined) => ({
     host,
@@ -236,6 +240,7 @@ export default function AddConnectionModal({ onClose }: Props) {
     authSource: form.authSource.trim() || undefined,
     srv: form.mongoSrv,
     tls: form.sslMode !== 'disable',
+    sshHostId,
   })
 
   const parsedPort = (): number => {
@@ -322,6 +327,7 @@ export default function AddConnectionModal({ onClose }: Props) {
       password,
       database: form.databaseName.trim(),
       ssl: form.sslMode,
+      sshHostId,
     })
     await window.api.database.disconnect(id)
   }
@@ -330,7 +336,7 @@ export default function AddConnectionModal({ onClose }: Props) {
     if (selectedType === 'ssh' || selectedType === 'sftp') return probeSsh(host, port, password)
     if (selectedType === 'database') return probeDatabase(host, port, password)
     if (selectedType === 'redis') {
-      await window.api.redis.disconnect(await window.api.redis.connect({ host, port, password, db: Number.parseInt(form.redisDb) }))
+      await window.api.redis.disconnect(await window.api.redis.connect({ host, port, password, db: Number.parseInt(form.redisDb), sshHostId }))
     }
   }
 
@@ -394,6 +400,7 @@ export default function AddConnectionModal({ onClose }: Props) {
       password: includePassword && form.authType === 'password' ? form.password : undefined,
       keyPath: form.authType === 'key' ? form.keyPath.trim() : undefined,
       jumpHostId: (selectedType === 'ssh' || selectedType === 'sftp') && form.jumpHostId ? form.jumpHostId : undefined,
+      sshHostId,
       group: form.group || undefined,
       color: form.color,
       tags: parsedTags(),
@@ -901,6 +908,16 @@ function ConfigForm({ type, form, set, error, testResult, isEditing, hasExisting
           />
         </FormField>
       </div>}
+
+      {reachableThroughSsh(type, form.dbType) && (
+        <SshHostPicker
+          label="Connect through SSH host"
+          value={form.sshHostId}
+          onChange={id => set('sshHostId', id)}
+          candidates={jumpHostCandidates}
+          hint="The hostname and port above are resolved on the SSH server, e.g. localhost for a server running there."
+        />
+      )}
 
       {/* Type-specific fields */}
       {(type === 'ssh' || type === 'sftp') && (

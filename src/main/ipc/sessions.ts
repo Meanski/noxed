@@ -3,7 +3,7 @@ import Store from 'electron-store'
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { saveCredential, getCredential, deleteCredentials, isUnlocked } from './keychain'
-import { serializeSessions, parseSessionsExport, connectionDedupKey } from './sessionTransfer'
+import { serializeSessions, parseSessionsExport, mergeImportedSessions } from './sessionTransfer'
 
 export interface Session {
   id: string
@@ -39,6 +39,8 @@ export interface Session {
   agentForward?: boolean
   authSource?: string
   mongoSrv?: boolean
+  // Databases and Redis: reach the server through this saved SSH connection
+  sshHostId?: string
   // UI hint: a credential exists in the keychain for this session
   hasPassword?: boolean
 }
@@ -212,21 +214,8 @@ export function registerSessionHandlers(): void {
     const content = await readFile(filePaths[0], 'utf-8')
     const incoming = parseSessionsExport(content)
 
-    const sessions = store.get('sessions')
-    const existingKeys = new Set(sessions.map(connectionDedupKey))
-    let skipped = 0
-
-    for (const conn of incoming) {
-      const key = connectionDedupKey(conn)
-      if (existingKeys.has(key)) {
-        skipped++
-        continue
-      }
-      existingKeys.add(key)
-      sessions.push({ ...conn, id: randomUUID(), createdAt: Date.now() })
-    }
-
+    const { sessions, imported, skipped } = mergeImportedSessions(store.get('sessions'), incoming, randomUUID, Date.now())
     store.set('sessions', sessions)
-    return { imported: incoming.length - skipped, skipped, canceled: false }
+    return { imported, skipped, canceled: false }
   })
 }

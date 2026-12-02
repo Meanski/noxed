@@ -90,6 +90,13 @@ afterEach(() => {
 })
 
 describe('DatabaseExplorer — connect flow', () => {
+  it('connects through the saved SSH host when one is set', async () => {
+    const { api } = setup({ host: 'localhost', sshHostId: 'bastion-1' })
+    render(<DatabaseExplorer tab={useAppStore.getState().tabs[0]} />)
+    await screen.findByText('Tables (3)')
+    expect(api.database.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', port: 5432, sshHostId: 'bastion-1' }))
+  })
+
   it('shows connecting state then the schema sidebar after connect', async () => {
     const { api, session } = setup()
     render(<DatabaseExplorer tab={useAppStore.getState().tabs[0]} />)

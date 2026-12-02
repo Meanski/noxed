@@ -88,6 +88,8 @@ tool, not the golden standard when it comes to software development. If you want
 - MongoDB: collection explorer with document editing
 - Redis: key browser, value inspector, TTLs, and a guarded command line
   (destructive commands are blocked)
+- Connect any database or Redis through a saved SSH connection (an SSH tunnel
+  in the connection's settings, reusing that server's login)
 
 **Kubernetes**
 - Multi-context dashboard: workloads, services, config, nodes, and events

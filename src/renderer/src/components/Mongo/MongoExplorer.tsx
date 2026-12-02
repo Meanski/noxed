@@ -70,6 +70,7 @@ export default function MongoExplorer({ tab }: Readonly<MongoExplorerProps>) {
         authSource: session.authSource,
         srv: session.mongoSrv ?? false,
         tls: (session.sslMode ?? 'disable') !== 'disable',
+        sshHostId: session.sshHostId,
       })
       if (gen !== mountGen.current) {
         await window.api.mongo.disconnect(id)

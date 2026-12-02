@@ -83,10 +83,20 @@ vi.mock('ioredis', async () => {
     }
   }
 
-  return { default: FakeRedis }
-})
+  class AbstractConnector {
+    connecting = false
+    stream: unknown
+    firstError?: Error
+    constructor(public disconnectTimeout: number) {}
+  }
 
-import { registerRedisHandlers, disposeRedisClientsForSender } from '../redis'
+  return { default: FakeRedis, AbstractConnector }
+})
+vi.mock('../sshHop', async () => (await import('./fakeSshHop')).fakeSshHopModule())
+
+import { registerRedisHandlers, disposeRedisClientsForSender, sshHopConnector } from '../redis'
+import { fakeHops } from './fakeSshHop'
+import type { SshHop } from '../sshHop'
 import { ValidationError, OwnershipError, ConnectionError, NotFoundError } from '../errors'
 
 registerRedisHandlers()
@@ -499,5 +509,62 @@ describe('redis:disconnect and cleanup', () => {
 
     await expect(invoke('redis:info', mine.event, mine.id)).rejects.toThrow(NotFoundError)
     await expect(invoke('redis:info', other.event, other.id)).resolves.toContain('redis_version')
+  })
+})
+
+describe('Redis through an SSH host', () => {
+  const viaSsh = { host: 'localhost', port: 6379, db: 0, sshHostId: 'bastion' }
+  afterEach(() => { fakeHops.length = 0 })
+
+  it('checks the SSH host reference before creating a client', async () => {
+    const before = fakeRedis.instances.length
+    await expect(invoke('redis:connect', makeEvent(), { ...viaSsh, sshHostId: 'gone' })).rejects.toThrow('SSH host this connection goes through not found')
+    expect(fakeRedis.instances).toHaveLength(before)
+  })
+
+  it('connects with a connector over the hop, and without one directly', async () => {
+    const { client } = await connect(makeEvent(), viaSsh)
+    expect(fakeHops[0]).toMatchObject({ sshHostId: 'bastion', host: 'localhost', port: 6379 })
+    expect(client.options.Connector).toBeTypeOf('function')
+    const direct = await connect()
+    expect(direct.client.options.Connector).toBeUndefined()
+  })
+
+  it('closes the hop and says which side failed when Redis refuses', async () => {
+    fakeRedis.connectError = new Error('NOAUTH Authentication required.')
+    await expect(invoke('redis:connect', makeEvent(), viaSsh)).rejects.toThrow('via SSH, Redis failed: NOAUTH Authentication required.')
+    expect(fakeHops[0].close).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the hop on disconnect and on window cleanup', async () => {
+    const { id, event } = await connect(makeEvent(), viaSsh)
+    await invoke('redis:disconnect', event, id)
+    expect(fakeHops[0].close).toHaveBeenCalledTimes(1)
+    const other = await connect(makeEvent(), viaSsh)
+    disposeRedisClientsForSender(other.event.sender.id)
+    expect(fakeHops[1].close).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the client and its hop when the window closed while connecting', async () => {
+    const event = makeEvent()
+    event.sender.isDestroyed.mockReturnValue(true)
+    await expect(invoke('redis:connect', event, viaSsh)).rejects.toThrow('window closed')
+    expect(fakeRedis.instances.at(-1)?.disconnect).toHaveBeenCalled()
+    expect(fakeHops[0].close).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a fresh channel for every connect, handing ioredis an open stream', async () => {
+    let failEarly: ((err: Error) => void) | undefined
+    const sockets = [0, 1].map(() => ({ ready: Promise.resolve(), once: vi.fn((_e: string, fn: (err: Error) => void) => { failEarly = fn }) }))
+    const hop = { socket: vi.fn(() => sockets[hop.socket.mock.calls.length - 1]) }
+    const Connector = sshHopConnector(hop as unknown as SshHop)
+    const connector = new Connector({ disconnectTimeout: 500 }) as unknown as { connect: () => Promise<unknown>; firstError?: Error; disconnectTimeout: number }
+    expect(connector.disconnectTimeout).toBe(500)
+    expect(await connector.connect()).toBe(sockets[0])
+    expect(await connector.connect()).toBe(sockets[1])
+    expect(hop.socket).toHaveBeenCalledTimes(2)
+    // Errors before ioredis listens are kept, as its own connector does.
+    failEarly?.(new Error('SSH host "bastion": refused'))
+    expect(connector.firstError?.message).toBe('SSH host "bastion": refused')
   })
 })

@@ -1,10 +1,14 @@
 import mysql from 'mysql2/promise'
 import { ConnectionError, toMessage } from './errors'
 import { quoteIdentifier, type CellValue } from './dbTransfer'
+import type { SshHop } from './sshHop'
 import { assembleSchema, rowsPerBatch, sslOption, type ServerDbConfig, type DbConnection, type ForeignKey, type QueryParam, type SchemaColumnRow } from './dbTypes'
 
-export async function connectMysql(config: ServerDbConfig): Promise<DbConnection> {
+export async function connectMysql(config: ServerDbConfig, hop?: SshHop): Promise<DbConnection> {
   const pool = mysql.createPool({
+    // Through SSH each pooled connection gets its own channel; host stays the
+    // real name so TLS still checks the server's certificate against it.
+    stream: hop ? () => hop.socket() : undefined,
     host: config.host,
     port: config.port,
     user: config.username,

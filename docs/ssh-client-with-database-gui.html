@@ -13,10 +13,10 @@
   gtag('config', 'G-EEH922EKWJ');
 </script>
 <title>An SSH client with a database GUI built in: noxed</title>
-<meta name="description" content="noxed is a free SSH client with a database GUI: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, MongoDB and Redis next to your terminals, reached through SSH port forwards. Here&#x27;s how it works." />
+<meta name="description" content="noxed is a free SSH client with a database GUI: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, MongoDB and Redis next to your terminals, reached through your saved SSH connections. Here&#x27;s how it works." />
 <link rel="canonical" href="https://noxed.app/ssh-client-with-database-gui" />
 <meta property="og:title" content="An SSH client with a database GUI built in: noxed" />
-<meta property="og:description" content="noxed is a free SSH client with a database GUI: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, MongoDB and Redis next to your terminals, reached through SSH port forwards. Here&#x27;s how it works." />
+<meta property="og:description" content="noxed is a free SSH client with a database GUI: PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, MongoDB and Redis next to your terminals, reached through your saved SSH connections. Here&#x27;s how it works." />
 <meta property="og:url" content="https://noxed.app/ssh-client-with-database-gui" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="noxed" />
@@ -75,13 +75,13 @@
 </ul>
 
 <h2>Reaching a database behind SSH</h2>
-<p>If the database only listens on the server itself, forward a port over your SSH connection:</p>
+<p>If the database only listens on the server itself, connect through your SSH connection:</p>
 <ol>
   <li>Save the server as an SSH connection.</li>
-  <li>Open <strong>Tunnels</strong> and add a local forward over it, for example local port <code>15432</code> to <code>127.0.0.1:5432</code> on the server.</li>
-  <li>Add a <strong>Database</strong> connection to <code>127.0.0.1</code> port <code>15432</code>.</li>
+  <li>Add a <strong>Database</strong> or <strong>Redis</strong> connection and pick that server under <strong>Connect through SSH host</strong>.</li>
+  <li>Enter the database's host and port as the server sees them, for example <code>localhost</code> port <code>5432</code>.</li>
 </ol>
-<p>The tunnel is saved, so next time it's one click to start, and its status shows in the status bar. Jump hosts work too. Database tools such as TablePlus and DBeaver put the SSH tunnel inside the database connection itself and support many more engines; noxed is for when you want both in one window. See <a href="/compare">how noxed compares</a>.</p>
+<p>The database connection rides on the same SSH login as your terminals, so opening it doesn't log in again, and jump hosts work too. Like TablePlus and DBeaver, noxed keeps the SSH tunnel inside the database connection itself; those tools support many more engines, and noxed is for when you want both in one window. You can still use a saved port forward from <strong>Tunnels</strong> if you prefer. See <a href="/compare">how noxed compares</a>.</p>
 
 <h2>Credentials stay in your keychain</h2>
 <p>Database and SSH passwords are stored in your operating system's keychain, never in a config file, and noxed has no account or cloud sync. Read the <a href="/security">security overview</a>.</p>

@@ -97,7 +97,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // Database
   database: {
-    connect: (config: { dbType: string; host?: string; port?: number; username?: string; password?: string; database?: string; ssl?: string; filePath?: string }) =>
+    connect: (config: { dbType: string; host?: string; port?: number; username?: string; password?: string; database?: string; ssl?: string; filePath?: string; sshHostId?: string }) =>
       ipcRenderer.invoke('db:connect', config),
     disconnect: (id: string) => ipcRenderer.invoke('db:disconnect', id),
     query: (id: string, sql: string, params?: (string | number | boolean | null)[]) =>
@@ -243,7 +243,7 @@ contextBridge.exposeInMainWorld('api', {
   },
 
   mongo: {
-    connect: (config: { host: string; port: number; username?: string; password?: string; authSource?: string; srv?: boolean; tls?: boolean }) =>
+    connect: (config: { host: string; port: number; username?: string; password?: string; authSource?: string; srv?: boolean; tls?: boolean; sshHostId?: string }) =>
       ipcRenderer.invoke('mongo:connect', config),
     databases: (id: string) => ipcRenderer.invoke('mongo:databases', id),
     collections: (id: string, db: string) => ipcRenderer.invoke('mongo:collections', id, db),

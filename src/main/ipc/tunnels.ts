@@ -1,10 +1,10 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import Store from 'electron-store'
 import { createServer, connect as netConnect, Server, Socket } from 'node:net'
-import { Duplex } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { connectSessionClient, ManagedSshConnection } from './sshClients'
 import { openJumpThroughShared } from './sshPool'
+import { pipeBoth } from './duplex'
 import { getSessionById } from './sessions'
 import { NotFoundError, ValidationError, toMessage } from './errors'
 import { validateHost, validatePort } from './security'
@@ -97,19 +97,6 @@ function trackSocket(entry: ActiveTunnel, socket: Socket): void {
   entry.sockets.add(socket)
   entry.connections++
   socket.on('close', () => entry.sockets.delete(socket))
-}
-
-function pipeBoth(a: Duplex, b: Duplex): void {
-  a.pipe(b)
-  b.pipe(a)
-  const teardown = () => {
-    a.destroy()
-    b.destroy()
-  }
-  a.on('error', teardown)
-  b.on('error', teardown)
-  a.on('close', teardown)
-  b.on('close', teardown)
 }
 
 function listenLocally(server: Server, port: number): Promise<void> {

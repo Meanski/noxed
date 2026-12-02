@@ -51,6 +51,15 @@ describe('RedisExplorer', () => {
     expect(screen.getByText('Select a key to view its value')).toBeTruthy()
   })
 
+  it('connects through the saved SSH host when one is set', async () => {
+    const session = makeSession({ label: 'Cache', type: 'redis', host: 'localhost', port: 6379, sshHostId: 'bastion-1' })
+    const tab = makeTab({ view: 'redis', sessionId: session.id })
+    seedStore({ sessions: [session], tabs: [tab], activeTabId: tab.id })
+    const api = installWindowApi({ redis: { connect: vi.fn().mockResolvedValue('redis-1'), keys: vi.fn().mockResolvedValue([]), disconnect: vi.fn().mockResolvedValue(undefined) } })
+    render(<RedisExplorer tab={tab} />)
+    await waitFor(() => expect(api.redis.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', sshHostId: 'bastion-1' })))
+  })
+
   it('selects a string key on click and shows type, TTL and value', async () => {
     const { api } = setup()
     fireEvent.click(await screen.findByText('user:1'))

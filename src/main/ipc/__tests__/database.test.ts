@@ -26,6 +26,7 @@ vi.mock('pg', () => {
 vi.mock('mysql2/promise', () => ({
   default: { createPool: vi.fn() },
 }))
+vi.mock('../sshHop', async () => (await import('./fakeSshHop')).fakeSshHopModule())
 
 import { dialog, ipcMain } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
@@ -33,10 +34,11 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as pg from 'pg'
-import { registerDatabaseHandlers, writeChunks } from '../database'
+import { disposeDatabaseConnectionsForSender, registerDatabaseHandlers, writeChunks } from '../database'
 import { assembleSchema } from '../dbTypes'
 import { connectSqlite } from '../dbSqlite'
 import { connectMssql } from '../dbMssql'
+import { fakeHops as hops } from './fakeSshHop'
 
 registerDatabaseHandlers()
 
@@ -48,7 +50,7 @@ function handler(channel: string): Handler {
   return call[1] as Handler
 }
 
-const event = { sender: { id: 1 } }
+const event = { sender: { id: 1, isDestroyed: () => false } }
 
 async function connectPg(): Promise<string> {
   return (await handler('db:connect')(event, {
@@ -337,7 +339,7 @@ describe('engines and connection config', () => {
 
   it('routes SQL Server through its driver and rejects unknown engines', async () => {
     await handler('db:connect')(event, { dbType: 'mssql', host: 'sql.example.com', port: 1433, username: 'sa', database: 'app' })
-    expect(connectMssql).toHaveBeenCalledWith(expect.objectContaining({ dbType: 'mssql', host: 'sql.example.com' }))
+    expect(connectMssql).toHaveBeenCalledWith(expect.objectContaining({ dbType: 'mssql', host: 'sql.example.com' }), undefined)
     await expect(handler('db:connect')(event, { dbType: 'oracle', host: 'h', port: 1, username: 'u', database: 'd' })).rejects.toThrow('Unsupported database type: oracle')
   })
 
@@ -346,5 +348,58 @@ describe('engines and connection config', () => {
     expect(await handler('db:pickSqliteFile')(event)).toBe('/Users/me/app.db')
     vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: true, filePaths: [] })
     expect(await handler('db:pickSqliteFile')(event)).toBeNull()
+  })
+})
+
+describe('connecting through an SSH host', () => {
+  const viaSsh = { dbType: 'mssql', host: 'localhost', port: 1433, username: 'sa', database: 'app', sshHostId: 'bastion' }
+
+  it('checks the SSH host reference before connecting', async () => {
+    vi.mocked(connectMssql).mockClear()
+    await expect(handler('db:connect')(event, { ...viaSsh, sshHostId: 'gone' })).rejects.toThrow('SSH host this connection goes through not found')
+    expect(connectMssql).not.toHaveBeenCalled()
+  })
+
+  it('refuses SSH for SQLite, which is a local file', async () => {
+    const inside = join(homedir(), 'data', 'app.sqlite')
+    await expect(handler('db:connect')(event, { dbType: 'sqlite', filePath: inside, sshHostId: 'bastion' })).rejects.toThrow('cannot be reached through SSH')
+  })
+
+  it('connects directly when no SSH host is set', async () => {
+    hops.length = 0
+    await handler('db:connect')(event, { ...viaSsh, sshHostId: '' })
+    expect(hops).toHaveLength(0)
+    expect(connectMssql).toHaveBeenLastCalledWith(expect.objectContaining({ sshHostId: undefined }), undefined)
+  })
+
+  it('hands the driver a hop to the host and port as seen from the SSH server, and closes it with the connection', async () => {
+    hops.length = 0
+    const id = await handler('db:connect')(event, viaSsh)
+    expect(hops).toHaveLength(1)
+    expect(hops[0]).toMatchObject({ sshHostId: 'bastion', host: 'localhost', port: 1433 })
+    expect(connectMssql).toHaveBeenLastCalledWith(expect.objectContaining({ sshHostId: 'bastion' }), hops[0])
+    expect(hops[0].close).not.toHaveBeenCalled()
+    await handler('db:disconnect')(event, id)
+    expect(hops[0].close).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the hop and says which side failed when the database refuses', async () => {
+    hops.length = 0
+    vi.mocked(connectMssql).mockRejectedValueOnce(new Error('Login failed for user sa'))
+    await expect(handler('db:connect')(event, viaSsh)).rejects.toThrow('via SSH, SQL Server failed: Login failed for user sa')
+    expect(hops[0].close).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the hop when the window that owns the connection goes away', async () => {
+    hops.length = 0
+    await handler('db:connect')({ sender: { id: 77, isDestroyed: () => false } }, viaSsh)
+    disposeDatabaseConnectionsForSender(77)
+    await vi.waitFor(() => expect(hops[0].close).toHaveBeenCalledTimes(1))
+  })
+
+  it('closes the connection and its hop when the window closed while connecting', async () => {
+    hops.length = 0
+    await expect(handler('db:connect')({ sender: { id: 78, isDestroyed: () => true } }, viaSsh)).rejects.toThrow('window closed')
+    expect(hops[0].close).toHaveBeenCalledTimes(1)
   })
 })

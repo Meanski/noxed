@@ -1,8 +1,10 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { BSON, MongoClient, type Document } from 'mongodb'
+import { isIP } from 'node:net'
+import { BSON, MongoClient, type Document, type MongoClientOptions } from 'mongodb'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 import { isUuid, validateHost, validatePort } from './security'
+import { openSshHop, parseSshHostId, type SshHop } from './sshHop'
 
 const { EJSON } = BSON
 
@@ -13,6 +15,7 @@ const { EJSON } = BSON
 interface MongoEntry {
   client: MongoClient
   senderId: number
+  hop?: SshHop
 }
 
 export interface MongoConnectConfig {
@@ -24,6 +27,8 @@ export interface MongoConnectConfig {
   /** mongodb+srv:// (e.g. Atlas): the host is looked up in DNS, no port. */
   srv: boolean
   tls: boolean
+  /** Saved SSH connection to reach the server through; host and port are then resolved on that server. */
+  sshHostId?: string
 }
 
 const clients = new Map<string, MongoEntry>()
@@ -31,6 +36,8 @@ const MAX_NAME_LENGTH = 120
 const MAX_JSON_BYTES = 1024 * 1024
 const MAX_LIMIT = 500
 const CONNECT_TIMEOUT_MS = 10_000
+// Each pooled connection is a channel on the shared SSH connection.
+const MAX_POOL_THROUGH_SSH = 4
 
 function requireName(raw: unknown, label: string): string {
   if (typeof raw !== 'string' || raw === '' || raw.length > MAX_NAME_LENGTH || raw.includes('\0')) {
@@ -48,7 +55,12 @@ function optionalString(raw: unknown, label: string, max: number): string | unde
 export function validateMongoConfig(raw: unknown): MongoConnectConfig {
   if (!raw || typeof raw !== 'object') throw new ValidationError('Invalid MongoDB config')
   const c = raw as Record<string, unknown>
+  const sshHostId = parseSshHostId(c.sshHostId)
+  // A seed list names hosts found in DNS, each reached directly; one forward
+  // through SSH can't stand in for them.
+  if (sshHostId && c.srv === true) throw new ValidationError('A DNS seed list (mongodb+srv) cannot be reached through SSH; use a host and port instead')
   return {
+    sshHostId,
     host: validateHost(c.host, 'MongoDB host'),
     port: validatePort(c.port ?? 27017, 'MongoDB port'),
     username: optionalString(c.username, 'username', 256),
@@ -107,7 +119,28 @@ function disposeClient(id: string): void {
   const entry = clients.get(id)
   if (!entry) return
   clients.delete(id)
-  entry.client.close().catch((err: unknown) => console.error(`[mongo] close ${id}: ${toMessage(err)}`))
+  entry.client.close()
+    .catch((err: unknown) => console.error(`[mongo] close ${id}: ${toMessage(err)}`))
+    .finally(() => entry.hop?.close())
+}
+
+/**
+ * The URL and extra options for the SSH hop, if any. The driver only dials
+ * TCP, so it connects to a private loopback forward, directly (replica set
+ * members it would discover by name aren't reachable from here), with TLS
+ * still naming the real server.
+ */
+async function connectionTarget(config: MongoConnectConfig, hop: SshHop | undefined): Promise<{ url: string; options: MongoClientOptions }> {
+  if (!hop) return { url: mongoUrl(config), options: {} }
+  const port = await hop.listenLocally()
+  return {
+    url: mongoUrl({ ...config, host: '127.0.0.1', port }),
+    options: {
+      directConnection: true,
+      maxPoolSize: MAX_POOL_THROUGH_SSH,
+      servername: config.tls && !isIP(config.host) ? config.host : undefined,
+    },
+  }
 }
 
 export function disposeMongoClientsForSender(senderId: number): void {
@@ -135,28 +168,34 @@ function validateFind(raw: unknown): FindOptions {
 export function registerMongoHandlers(): void {
   ipcMain.handle('mongo:connect', async (event, rawConfig: unknown) => {
     const config = validateMongoConfig(rawConfig)
-    const client = new MongoClient(mongoUrl(config), {
-      auth: config.username ? { username: config.username, password: config.password } : undefined,
-      authSource: config.authSource,
-      tls: config.tls || config.srv,
-      serverSelectionTimeoutMS: CONNECT_TIMEOUT_MS,
-      connectTimeoutMS: CONNECT_TIMEOUT_MS,
-      appName: 'noxed',
-    })
+    const hop = openSshHop(config.sshHostId, config.host, config.port)
+    let client: MongoClient | undefined
     try {
+      const target = await connectionTarget(config, hop)
+      client = new MongoClient(target.url, {
+        auth: config.username ? { username: config.username, password: config.password } : undefined,
+        authSource: config.authSource,
+        tls: config.tls || config.srv,
+        serverSelectionTimeoutMS: CONNECT_TIMEOUT_MS,
+        connectTimeoutMS: CONNECT_TIMEOUT_MS,
+        appName: 'noxed',
+        ...target.options,
+      })
       await client.connect()
       await client.db(config.authSource ?? 'admin').command({ ping: 1 })
     } catch (err) {
-      await client.close().catch(() => undefined) // the connection never opened; nothing to clean up
-      throw new ConnectionError(`Could not connect to MongoDB: ${toMessage(err)}`)
+      await client?.close().catch(() => undefined) // the connection never opened; nothing to clean up
+      hop?.close()
+      throw hop ? hop.explain(err, 'MongoDB') : new ConnectionError(`Could not connect to MongoDB: ${toMessage(err)}`)
     }
     // The window closed while connecting, after its cleanup ran.
     if (event.sender.isDestroyed()) {
       await client.close().catch((err: unknown) => console.error(`[mongo] close: ${toMessage(err)}`))
+      hop?.close()
       throw new ConnectionError('The window closed while connecting')
     }
     const id = randomUUID()
-    clients.set(id, { client, senderId: event.sender.id })
+    clients.set(id, { client, senderId: event.sender.id, hop })
     return id
   })
 

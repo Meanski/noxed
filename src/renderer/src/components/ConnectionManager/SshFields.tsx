@@ -1,5 +1,6 @@
 import { Eye, EyeOff, Fingerprint, Key, Lock } from 'lucide-react'
-import { FormField, FormInput, FormSelect, storedPasswordPlaceholder } from './FormControls'
+import { FormField, FormInput, storedPasswordPlaceholder } from './FormControls'
+import SshHostPicker from './SshHostPicker'
 import { ACCENT } from '../../lib/colors'
 
 type AuthType = 'password' | 'key' | 'agent'
@@ -117,16 +118,12 @@ export default function SshFields({ form, set, isEditing, hasExistingPassword, j
         </FormField>
       )}
 
-      {jumpHostCandidates.length > 0 && (
-        <FormField label="Connect via (jump host)">
-          <FormSelect value={form.jumpHostId} onChange={e => set('jumpHostId', e.target.value)}>
-            <option value="">None — connect directly</option>
-            {jumpHostCandidates.map(s => (
-              <option key={s.id} value={s.id}>{s.label || s.host}</option>
-            ))}
-          </FormSelect>
-        </FormField>
-      )}
+      <SshHostPicker
+        label="Connect via (jump host)"
+        value={form.jumpHostId}
+        onChange={id => set('jumpHostId', id)}
+        candidates={jumpHostCandidates}
+      />
     </>
   )
 }

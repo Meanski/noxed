@@ -17,6 +17,7 @@ import { registerSftpHandlers, disposeSftpClientsForSender } from './ipc/sftp'
 import { registerK8sHandlers, disposeK8sSessionsForSender } from './ipc/k8s'
 import { registerSessionHandlers, onSessionConnectionChanged } from './ipc/sessions'
 import { disposeSharedConnections, resetSharedConnection } from './ipc/sshPool'
+import { disposeAllSshHops } from './ipc/sshHop'
 import { registerSshConfigHandlers } from './ipc/sshConfig'
 import { registerTunnelHandlers, disposeAllTunnels } from './ipc/tunnels'
 import { registerDockerHandlers, disposeDockerSessionsForSender } from './ipc/docker'
@@ -179,5 +180,6 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
   disposeAllTunnels()
+  disposeAllSshHops()
   disposeSharedConnections()
 })

@@ -46,7 +46,10 @@ vi.mock('mongodb', async (importOriginal) => {
   return { ...actual, MongoClient }
 })
 
+vi.mock('../sshHop', async () => (await import('./fakeSshHop')).fakeSshHopModule())
+
 import { Double, Int32, ObjectId } from 'mongodb'
+import { fakeHops } from './fakeSshHop'
 import { disposeMongoClientsForSender, mongoUrl, registerMongoHandlers, validateMongoConfig } from '../mongo'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError } from '../errors'
 
@@ -169,5 +172,50 @@ describe('MongoDB connections', () => {
     const other = await connect()
     disposeMongoClientsForSender(owner.sender.id)
     await expect(async () => call('mongo:databases', other)).rejects.toThrow(NotFoundError)
+  })
+})
+
+describe('MongoDB through an SSH host', () => {
+  const viaSsh = { host: 'db.internal', port: 27017, username: 'app', password: 'pw', sshHostId: 'bastion' }
+  beforeEach(() => { fakeHops.length = 0 })
+
+  it('checks the SSH host reference and refuses a DNS seed list through SSH', () => {
+    expect(() => validateMongoConfig({ ...viaSsh, sshHostId: 'gone' })).toThrow('SSH host this connection goes through not found')
+    expect(() => validateMongoConfig({ ...viaSsh, srv: true })).toThrow('cannot be reached through SSH')
+    expect(validateMongoConfig({ ...viaSsh, sshHostId: '' }).sshHostId).toBeUndefined()
+  })
+
+  it('connects directly to a private loopback forward, with TLS still naming the real server', async () => {
+    await call('mongo:connect', { ...viaSsh, tls: true })
+    expect(fakeHops[0]).toMatchObject({ sshHostId: 'bastion', host: 'db.internal', port: 27017 })
+    expect(fake.clients[0].url).toBe('mongodb://127.0.0.1:40555')
+    expect(fake.clients[0].options).toMatchObject({ directConnection: true, maxPoolSize: 4, servername: 'db.internal', tls: true })
+  })
+
+  it('leaves direct connections as they were', async () => {
+    await connect()
+    expect(fakeHops).toHaveLength(0)
+    expect(fake.clients[0].options.directConnection).toBeUndefined()
+  })
+
+  it('closes the hop and says which side failed when MongoDB refuses', async () => {
+    fake.connectError = new Error('Authentication failed.')
+    await expect(call('mongo:connect', viaSsh)).rejects.toThrow('via SSH, MongoDB failed: Authentication failed.')
+    expect(fakeHops[0].close).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes the hop after the client on disconnect, on window cleanup, and when the window closed mid-connect', async () => {
+    const id = await call('mongo:connect', viaSsh)
+    await call('mongo:disconnect', id)
+    await vi.waitFor(() => expect(fakeHops[0].close).toHaveBeenCalledTimes(1))
+    expect(fake.clients[0].close).toHaveBeenCalled()
+
+    await call('mongo:connect', viaSsh)
+    disposeMongoClientsForSender(owner.sender.id)
+    await vi.waitFor(() => expect(fakeHops[1].close).toHaveBeenCalledTimes(1))
+
+    const closing = { sender: { id: 8, isDestroyed: () => true } }
+    await expect(handlers.get('mongo:connect')!(closing, viaSsh) as Promise<string>).rejects.toThrow('window closed')
+    expect(fakeHops[2].close).toHaveBeenCalledTimes(1)
   })
 })

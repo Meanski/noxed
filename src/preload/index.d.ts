@@ -87,7 +87,7 @@ declare global {
         onExit: (cb: (id: string, exitCode: number) => void) => () => void
       }
       mongo: {
-        connect: (config: { host: string; port: number; username?: string; password?: string; authSource?: string; srv?: boolean; tls?: boolean }) => Promise<string>
+        connect: (config: { host: string; port: number; username?: string; password?: string; authSource?: string; srv?: boolean; tls?: boolean; sshHostId?: string }) => Promise<string>
         databases: (id: string) => Promise<Array<{ name: string; sizeOnDisk: number }>>
         collections: (id: string, db: string) => Promise<string[]>
         /** Documents come back as relaxed Extended JSON strings. */
@@ -232,7 +232,7 @@ declare global {
         reset: () => Promise<Record<string, unknown>>
       }
       database: {
-        connect: (config: { dbType: string; host?: string; port?: number; username?: string; password?: string; database?: string; ssl?: string; filePath?: string }) => Promise<string>
+        connect: (config: { dbType: string; host?: string; port?: number; username?: string; password?: string; database?: string; ssl?: string; filePath?: string; sshHostId?: string }) => Promise<string>
         disconnect: (id: string) => Promise<void>
         query: (id: string, sql: string, params?: (string | number | boolean | null)[]) => Promise<{ columns: string[]; rows: any[]; rowCount: number; duration: number }>
         tables: (id: string) => Promise<string[]>

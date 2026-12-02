@@ -3,14 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { once } from 'node:events'
 import { readFile, rename, rm, stat } from 'node:fs/promises'
-import { NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
+import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 import { isInsideHome, validateHost, validatePort } from './security'
 import { csvToRows, exportChunks, exportSelectList, parseCsv, selectAll, type ExportFormat } from './dbTransfer'
-import type { DbConnectConfig, DbConnection, QueryParam, ServerDbType, SqliteConfig, SslMode } from './dbTypes'
+import type { DbConnectConfig, DbConnection, QueryParam, ServerDbConfig, ServerDbType, SqliteConfig, SslMode } from './dbTypes'
 import { connectPostgres } from './dbPostgres'
 import { connectMysql } from './dbMysql'
 import { connectSqlite } from './dbSqlite'
 import { connectMssql } from './dbMssql'
+import { openSshHop, parseSshHostId, type SshHop } from './sshHop'
 
 const MAX_IMPORT_BYTES = 50 * 1024 * 1024
 const MAX_IMPORT_ROWS = 200_000
@@ -97,7 +98,15 @@ function requireOwnedConn(event: IpcMainInvokeEvent, rawId: unknown): DbConnecti
 const SERVER_DB_TYPES = new Set(['postgresql', 'mysql', 'mariadb', 'mssql'])
 const MAX_PATH_LENGTH = 4096
 
+const DB_NAMES: Record<ServerDbType, string> = {
+  postgresql: 'PostgreSQL',
+  mysql: 'MySQL',
+  mariadb: 'MariaDB',
+  mssql: 'SQL Server',
+}
+
 function validateSqliteConfig(c: Record<string, unknown>): SqliteConfig {
+  if (parseSshHostId(c.sshHostId) !== undefined) throw new ValidationError('A SQLite database is a local file and cannot be reached through SSH')
   if (typeof c.filePath !== 'string' || c.filePath.length === 0 || c.filePath.length > MAX_PATH_LENGTH) {
     throw new ValidationError('A SQLite database file is required')
   }
@@ -141,15 +150,41 @@ function validateConnectConfig(raw: unknown): DbConnectConfig {
     password: (c.password as string | undefined) || undefined,
     database: c.database,
     ssl: ssl as SslMode | undefined,
+    sshHostId: parseSshHostId(c.sshHostId),
   }
 }
 
-function openConnection(config: DbConnectConfig): Promise<DbConnection> {
+function openServerConnection(config: ServerDbConfig, hop: SshHop | undefined): Promise<DbConnection> {
   switch (config.dbType) {
-    case 'sqlite': return connectSqlite(config)
-    case 'postgresql': return connectPostgres(config)
-    case 'mssql': return connectMssql(config)
-    default: return connectMysql(config)
+    case 'postgresql': return connectPostgres(config, hop)
+    case 'mssql': return connectMssql(config, hop)
+    default: return connectMysql(config, hop)
+  }
+}
+
+/** Closing the connection also closes the SSH hop beneath it. */
+function closingHop(conn: DbConnection, hop: SshHop): DbConnection {
+  return {
+    ...conn,
+    async close() {
+      try {
+        await conn.close()
+      } finally {
+        hop.close()
+      }
+    },
+  }
+}
+
+async function openConnection(config: DbConnectConfig): Promise<DbConnection> {
+  if (config.dbType === 'sqlite') return connectSqlite(config)
+  const hop = openSshHop(config.sshHostId, config.host, config.port)
+  if (!hop) return openServerConnection(config, undefined)
+  try {
+    return closingHop(await openServerConnection(config, hop), hop)
+  } catch (err) {
+    hop.close()
+    throw hop.explain(err, DB_NAMES[config.dbType])
   }
 }
 
@@ -167,6 +202,11 @@ export function registerDatabaseHandlers(): void {
     const config = validateConnectConfig(rawConfig)
     const id = `db-${randomUUID()}`
     const conn = await openConnection(config)
+    // The window closed while connecting, after its cleanup ran.
+    if (event.sender.isDestroyed()) {
+      await conn.close().catch((err: unknown) => console.error(`[db] close: ${toMessage(err)}`))
+      throw new ConnectionError('The window closed while connecting')
+    }
     connections.set(id, { conn, senderId: event.sender.id })
     return id
   })

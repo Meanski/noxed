@@ -1,10 +1,14 @@
 import { Pool as PgPool } from 'pg'
 import { ConnectionError, toMessage } from './errors'
 import { quoteIdentifier, type CellValue } from './dbTransfer'
+import type { SshHop } from './sshHop'
 import { assembleSchema, rowsPerBatch, sslOption, valuesPlaceholders, type ServerDbConfig, type DbConnection, type QueryParam } from './dbTypes'
 
-export async function connectPostgres(config: ServerDbConfig): Promise<DbConnection> {
+export async function connectPostgres(config: ServerDbConfig, hop?: SshHop): Promise<DbConnection> {
   const pool = new PgPool({
+    // Through SSH each pooled client gets its own channel; host stays the
+    // real name so TLS still checks the server's certificate against it.
+    stream: hop ? () => hop.socket() : undefined,
     host: config.host,
     port: config.port,
     user: config.username,

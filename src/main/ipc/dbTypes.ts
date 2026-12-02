@@ -96,6 +96,8 @@ export interface ServerDbConfig {
   password?: string
   database: string
   ssl?: SslMode
+  /** Saved SSH connection to reach the server through; host and port are then resolved on that server. */
+  sshHostId?: string
 }
 
 // Postgres allows 65535 bind parameters per statement; stay well under it.

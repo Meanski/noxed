@@ -606,3 +606,83 @@ describe('AddConnectionModal — color picker', () => {
     expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ color: '#10B981' }))
   })
 })
+
+describe('AddConnectionModal — connect through SSH host', () => {
+  const bastion = makeSession({ id: 'bastion-1', label: 'Bastion', type: 'ssh' })
+
+  beforeEach(() => {
+    useAppStore.setState({ sessions: [bastion] })
+  })
+
+  function pickSshHost(value: string) {
+    fireEvent.change(screen.getByDisplayValue('None — connect directly'), { target: { value } })
+  }
+
+  it('tests and saves a database reached through a saved SSH connection', async () => {
+    renderModal()
+    goToConfig('Database')
+    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'localhost' } })
+    fireEvent.change(screen.getByPlaceholderText('mydb'), { target: { value: 'appdb' } })
+    fireEvent.change(screen.getByPlaceholderText('postgres'), { target: { value: 'app' } })
+    expect(screen.queryByText(/resolved on the SSH server/)).toBeNull()
+    pickSshHost('bastion-1')
+    expect(screen.getByText(/resolved on the SSH server/)).toBeTruthy()
+
+    fireEvent.click(screen.getByText('Test Connection'))
+    expect(await screen.findByText('Connection successful!')).toBeTruthy()
+    expect(api.database.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', port: 5432, sshHostId: 'bastion-1' }))
+
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'database', host: 'localhost', sshHostId: 'bastion-1', jumpHostId: undefined,
+    })))
+  })
+
+  it('passes the SSH host to MongoDB and Redis tests', async () => {
+    const { unmount } = renderModal()
+    goToConfig('Database')
+    fireEvent.change(screen.getByDisplayValue('PostgreSQL'), { target: { value: 'mongodb' } })
+    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'localhost' } })
+    pickSshHost('bastion-1')
+    fireEvent.click(screen.getByText('Test Connection'))
+    await waitFor(() => expect(api.mongo.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', sshHostId: 'bastion-1' })))
+    unmount()
+
+    renderModal()
+    goToConfig('Redis')
+    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'localhost' } })
+    pickSshHost('bastion-1')
+    fireEvent.click(screen.getByText('Test Connection'))
+    await waitFor(() => expect(api.redis.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', sshHostId: 'bastion-1' })))
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'redis', sshHostId: 'bastion-1' })))
+  })
+
+  it('offers no SSH host for SQLite and drops a picked one when switching to it', async () => {
+    api.database.pickSqliteFile.mockResolvedValue('/Users/me/data/app.sqlite')
+    renderModal()
+    goToConfig('Database')
+    pickSshHost('bastion-1')
+    fireEvent.change(screen.getByDisplayValue('PostgreSQL'), { target: { value: 'sqlite' } })
+    expect(screen.queryByText('Connect through SSH host')).toBeNull()
+    fireEvent.click(screen.getByText('Browse…'))
+    await waitFor(() => expect((screen.getByPlaceholderText('~/data/app.sqlite') as HTMLInputElement).value).toBe('/Users/me/data/app.sqlite'))
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(api.sessions.create).toHaveBeenCalled())
+    expect(api.sessions.create.mock.calls[0][0].sshHostId).toBeUndefined()
+  })
+
+  it('prefills the SSH host when editing, and clears it when set back to direct', async () => {
+    const db = makeSession({ id: 'db-9', label: 'Orders', type: 'database', dbType: 'postgresql', host: 'localhost', port: 5432, username: 'app', databaseName: 'orders', sshHostId: 'bastion-1' })
+    useAppStore.setState({ sessions: [bastion, db], editingConnectionId: 'db-9' })
+    api.sessions.update.mockResolvedValue({ ...db, sshHostId: undefined })
+    renderModal()
+    const picker = screen.getByDisplayValue('Bastion') as HTMLSelectElement
+    expect(picker.value).toBe('bastion-1')
+    fireEvent.change(picker, { target: { value: '' } })
+    fireEvent.click(screen.getByText('Save Changes'))
+    await waitFor(() => expect(api.sessions.update).toHaveBeenCalled())
+    const data = api.sessions.update.mock.calls[0][1]
+    expect('sshHostId' in data && data.sshHostId === undefined).toBe(true)
+  })
+})
