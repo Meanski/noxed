@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import Modal, { ModalButton } from '../Modal'
+import Modal, { ModalButton, ModalField, MODAL_INPUT_STYLE } from '../Modal'
 import { useAppStore, type Session } from '../../store'
 import { parseQuickConnectTarget } from '../../lib/quickConnect'
 import { setAdhocPassword } from '../../lib/sshCredentials'
@@ -21,21 +21,6 @@ const AUTH_OPTIONS: { value: AuthChoice; label: string }[] = [
   { value: 'password', label: 'Password' },
   { value: 'key', label: 'Key file' },
 ]
-
-const inputStyle: React.CSSProperties = {
-  background: 'var(--nox-bg)',
-  border: '1px solid var(--nox-border)',
-  color: 'var(--nox-text)',
-}
-
-function Field({ label, children }: Readonly<{ label: string; children: React.ReactNode }>) {
-  return (
-    <label className="block">
-      <span className="block text-[11px] mb-1" style={{ color: 'var(--nox-text-2)' }}>{label}</span>
-      {children}
-    </label>
-  )
-}
 
 // Connect to a host without saving it first — what `ssh user@host` is in a
 // shell. The session lives only while its tabs are open unless "Save" is ticked.
@@ -108,7 +93,7 @@ export default function QuickConnectModal({ initialTarget, onClose }: Readonly<Q
           connect()
         }}
       >
-        <Field label="Host">
+        <ModalField label="Host">
           <input
             data-autofocus
             value={target}
@@ -116,22 +101,22 @@ export default function QuickConnectModal({ initialTarget, onClose }: Readonly<Q
             placeholder="user@host:port or ssh user@host -p 2222"
             spellCheck={false}
             className="w-full px-2.5 py-1.5 rounded-md text-[12.5px] font-['JetBrains_Mono'] outline-none"
-            style={inputStyle}
+            style={MODAL_INPUT_STYLE}
           />
-        </Field>
+        </ModalField>
         {target.trim() !== '' && parsed === null && (
           <p className="text-[11.5px]" style={{ color: 'var(--nox-text-2)' }}>That doesn&apos;t look like a host.</p>
         )}
         {needsUsername && (
-          <Field label="Username">
+          <ModalField label="Username">
             <input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               spellCheck={false}
               className="w-full px-2.5 py-1.5 rounded-md text-[12.5px] outline-none"
-              style={inputStyle}
+              style={MODAL_INPUT_STYLE}
             />
-          </Field>
+          </ModalField>
         )}
         <fieldset>
           <legend className="text-[11px] mb-1" style={{ color: 'var(--nox-text-2)' }}>Authentication</legend>
@@ -145,26 +130,26 @@ export default function QuickConnectModal({ initialTarget, onClose }: Readonly<Q
           </div>
         </fieldset>
         {auth === 'password' && (
-          <Field label="Password">
+          <ModalField label="Password">
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-2.5 py-1.5 rounded-md text-[12.5px] outline-none"
-              style={inputStyle}
+              style={MODAL_INPUT_STYLE}
             />
-          </Field>
+          </ModalField>
         )}
         {auth === 'key' && (
-          <Field label="Private key">
+          <ModalField label="Private key">
             <input
               value={keyPath}
               onChange={(e) => setKeyPath(e.target.value)}
               spellCheck={false}
               className="w-full px-2.5 py-1.5 rounded-md text-[12.5px] font-['JetBrains_Mono'] outline-none"
-              style={inputStyle}
+              style={MODAL_INPUT_STYLE}
             />
-          </Field>
+          </ModalField>
         )}
         {auth === 'agent' && (
           <p className="text-[11.5px]" style={{ color: 'var(--nox-text-2)' }}>Uses your SSH agent, then any passphrase-free id_rsa, id_ecdsa or id_ed25519 key in ~/.ssh.</p>

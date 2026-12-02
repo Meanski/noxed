@@ -10,6 +10,7 @@ import { ipcErrorMessage } from '../../lib/format'
 import Card from './Card'
 import Row from './Row'
 import KnownHostsSection from './KnownHostsSection'
+import KeysSection from './KeysSection'
 import Toggle from './Toggle'
 import McpSection from './McpSection'
 
@@ -357,6 +358,8 @@ function SecuritySettings({ onClear }: Readonly<{ onClear: () => void }>) {
             </span>
           </Row>
         </Card>
+
+        <KeysSection />
 
         <KnownHostsSection />
 

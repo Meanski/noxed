@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { ServerContextMenu, MenuItem, COLORS } from '../ServerContextMenu'
 import { installWindowApi, seedStore, makeSession } from '../../__tests__/harness'
-import type { Session } from '../../store'
+import { useAppStore, type Session } from '../../store'
 
 function makeHandlers() {
   return {
@@ -71,6 +71,18 @@ describe('ServerContextMenu', () => {
     renderMenu(makeSession({ isFavorite: true }))
     expect(screen.getByText('Remove from Favorites')).toBeTruthy()
     expect(screen.queryByText('Add to Favorites')).toBeNull()
+  })
+
+  it('opens the copy-public-key dialog for SSH and SFTP servers only', () => {
+    const session = makeSession({ id: 'ssh-1' })
+    const { handlers, unmount } = renderMenu(session)
+    fireEvent.click(screen.getByText('Copy Public Key to Server'))
+    expect(useAppStore.getState().copyKeySessionId).toBe('ssh-1')
+    expect(handlers.onClose).toHaveBeenCalledTimes(1)
+    unmount()
+
+    renderMenu(makeSession({ type: 'redis' }))
+    expect(screen.queryByText('Copy Public Key to Server')).toBeNull()
   })
 
   it('only shows Docker and RDP entries when handlers are provided', () => {

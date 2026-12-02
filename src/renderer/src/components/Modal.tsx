@@ -104,3 +104,20 @@ export function ModalButton({ children, onClick, type = 'button', form, variant 
     </button>
   )
 }
+
+/** Colours for text inputs and selects inside a modal body. */
+export const MODAL_INPUT_STYLE: React.CSSProperties = {
+  background: 'var(--nox-bg)',
+  border: '1px solid var(--nox-border)',
+  color: 'var(--nox-text)',
+}
+
+/** A labelled form control inside a modal body. */
+export function ModalField({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
+  return (
+    <label className="block">
+      <span className="block text-[11px] mb-1" style={{ color: 'var(--nox-text-2)' }}>{label}</span>
+      {children}
+    </label>
+  )
+}

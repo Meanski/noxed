@@ -196,6 +196,15 @@ describe('fs', () => {
   })
 })
 
+describe('sshKeys', () => {
+  it('forwards list, generate and install calls', () => {
+    expectInvoke(api.sshKeys.list, [], 'sshkeys:list')
+    expectInvoke(api.sshKeys.defaultComment, [], 'sshkeys:defaultComment')
+    expectInvoke(api.sshKeys.generate, [{ name: 'work', type: 'ed25519' }], 'sshkeys:generate')
+    expectInvoke(api.sshKeys.install, ['s1', '/home/u/.ssh/work.pub'], 'sshkeys:install')
+  })
+})
+
 describe('k8s', () => {
   it('forwards context and namespace calls', () => {
     expectInvoke(api.k8s.contexts, [], 'k8s:contexts')

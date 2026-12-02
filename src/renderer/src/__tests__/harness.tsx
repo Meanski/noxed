@@ -92,6 +92,12 @@ export function buildWindowApi() {
       pathForFile: vi.fn((file: { path?: string }) => file.path ?? ''),
     },
     fs: { readFile: vi.fn().mockResolvedValue('') },
+    sshKeys: {
+      list: vi.fn().mockResolvedValue([]),
+      defaultComment: vi.fn().mockResolvedValue('me@laptop'),
+      generate: vi.fn().mockResolvedValue(undefined),
+      install: vi.fn().mockResolvedValue({ status: 'installed', host: 'host' }),
+    },
     k8s: {
       contexts: vi.fn().mockResolvedValue([]),
       contextsDetailed: vi.fn().mockResolvedValue([]),

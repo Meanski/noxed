@@ -154,6 +154,8 @@ interface AppState {
   showCommandPalette: boolean
   // Prefilled target for the quick-connect dialog; null when it's closed
   quickConnectTarget: string | null
+  // Saved connection the "copy public key" dialog targets; null when it's closed
+  copyKeySessionId: string | null
   adhocSessions: Session[]
   // Saved connections the user opened most recently, newest first
   recentConnections: RecentConnection[]
@@ -208,6 +210,7 @@ interface AppState {
   setShowAddSession: (show: boolean) => void
   setShowCommandPalette: (show: boolean) => void
   setQuickConnectTarget: (target: string | null) => void
+  setCopyKeySessionId: (id: string | null) => void
   openAdhocSession: (session: Session) => void
   setRecentConnections: (list: RecentConnection[]) => void
   setShowAddConnection: (show: boolean) => void
@@ -278,6 +281,7 @@ export const useAppStore = create<AppState>((set) => ({
   showAddSession: false,
   showCommandPalette: false,
   quickConnectTarget: null,
+  copyKeySessionId: null,
   adhocSessions: [],
   recentConnections: [],
   showAddConnection: false,
@@ -492,6 +496,7 @@ export const useAppStore = create<AppState>((set) => ({
   setShowAddSession: (show) => set({ showAddSession: show }),
   setShowCommandPalette: (show) => set({ showCommandPalette: show }),
   setQuickConnectTarget: (target) => set({ quickConnectTarget: target }),
+  setCopyKeySessionId: (id) => set({ copyKeySessionId: id }),
   setRecentConnections: (list) => set({ recentConnections: list }),
   openAdhocSession: (session) => {
     const adhoc = { ...session, adhoc: true }
@@ -519,7 +524,7 @@ export const useAppStore = create<AppState>((set) => ({
   // connections; quick connect's would even sit above the lock screen (native
   // modals live in the top layer).
   setLocked: (v) => set(v
-    ? { isLocked: true, quickConnectTarget: null, showAddConnection: false, showAddSession: false, showCommandPalette: false }
+    ? { isLocked: true, quickConnectTarget: null, copyKeySessionId: null, showAddConnection: false, showAddSession: false, showCommandPalette: false }
     : { isLocked: false }),
   setSidebarView: (view) => set({ sidebarView: view }),
   setSidebarExpanded: (v) => set({ sidebarExpanded: v }),

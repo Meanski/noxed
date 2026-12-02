@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react'
 import {
-  Settings, Pencil, Boxes, Monitor, Heart, FolderInput, Plus, ChevronRight, Palette, Trash2,
+  Settings, Pencil, Boxes, Monitor, Heart, FolderInput, Plus, ChevronRight, Palette, Trash2, KeyRound,
 } from 'lucide-react'
 import { useAppStore, Session, groupColor } from '../store'
+import { speaksSsh } from '../lib/sshKeys'
 
 export const COLORS = ['#3B5CCC', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899', '#EF4444', '#DC382D', '#06B6D4']
 
@@ -68,6 +69,7 @@ export function ServerContextMenu({ x, y, session, allGroups, onEdit, onRename, 
 }>) {
   const [showMoveMenu, setShowMoveMenu] = useState(false)
   const groupColors = useAppStore(s => s.groupColors)
+  const setCopyKeySessionId = useAppStore(s => s.setCopyKeySessionId)
   const [newProjectName, setNewProjectName] = useState('')
   const [creatingNew, setCreatingNew] = useState(false)
   const { menuRef, pos } = useMenuBehavior(x, y, onClose)
@@ -101,6 +103,13 @@ export function ServerContextMenu({ x, y, session, allGroups, onEdit, onRename, 
       )}
       {onOpenRdp && (
         <MenuItem icon={<Monitor className="w-3.5 h-3.5" />} label="Open Remote Desktop" onClick={onOpenRdp} />
+      )}
+      {speaksSsh(session) && (
+        <MenuItem
+          icon={<KeyRound className="w-3.5 h-3.5" />}
+          label="Copy Public Key to Server"
+          onClick={() => { setCopyKeySessionId(session.id); onClose() }}
+        />
       )}
       <MenuItem
         icon={<Heart className="w-3.5 h-3.5" />}

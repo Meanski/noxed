@@ -49,6 +49,17 @@ interface HostKeyPrompt {
   otherKeyTypes: string[]
 }
 
+interface SshKeyInfo {
+  name: string
+  privateKeyPath: string | null
+  publicKeyPath: string | null
+  type: string
+  bits: number | null
+  fingerprint: string | null
+  comment: string
+  encrypted: boolean | null
+}
+
 declare global {
   interface Window {
     api: {
@@ -168,6 +179,12 @@ declare global {
       }
       fs: {
         readFile: (path: string) => Promise<string>
+      }
+      sshKeys: {
+        list: () => Promise<SshKeyInfo[]>
+        defaultComment: () => Promise<string>
+        generate: (request: { name: string; type: 'ed25519' | 'rsa'; passphrase?: string; comment?: string }) => Promise<SshKeyInfo>
+        install: (sessionId: string, publicKeyPath: string) => Promise<{ status: 'installed' | 'already-present'; host: string }>
       }
       k8s: {
         contexts: () => Promise<string[]>

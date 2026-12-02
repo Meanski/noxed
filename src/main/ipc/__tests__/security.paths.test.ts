@@ -12,7 +12,7 @@ const { fakeHome, outside } = vi.hoisted(() => {
 })
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fakeHome }))
 
-import { isAllowedKeyPath, isInsideHome, isWithin } from '../security'
+import { isAllowedKeyPath, isAllowedNewKeyPath, isInsideHome, isWithin } from '../security'
 
 beforeAll(() => {
   mkdirSync(join(fakeHome, '.ssh'))
@@ -72,3 +72,16 @@ describe('symlinks cannot escape allowed folders', () => {
   })
 })
 
+describe('isAllowedNewKeyPath', () => {
+  it('accepts a name not yet used inside ~/.ssh', () => {
+    expect(isAllowedNewKeyPath(join(fakeHome, '.ssh', 'fresh'))).toMatchObject({ ok: true })
+    expect(isAllowedNewKeyPath('~/.ssh/fresh.pub')).toMatchObject({ ok: true, resolved: join(fakeHome, '.ssh', 'fresh.pub') })
+  })
+
+  it('refuses existing files and symlinks, and paths outside the key folders', () => {
+    expect(isAllowedNewKeyPath(join(fakeHome, '.ssh', 'id_ed25519'))).toMatchObject({ ok: false, reason: 'id_ed25519 already exists' })
+    expect(isAllowedNewKeyPath(join(fakeHome, '.ssh', 'sneaky'))).toMatchObject({ ok: false })
+    expect(isAllowedNewKeyPath(join(fakeHome, '.ssh', '..', 'escaped'))).toMatchObject({ ok: false })
+    expect(isAllowedNewKeyPath(join(fakeHome, 'linked-dir', 'x'))).toMatchObject({ ok: false })
+  })
+})

@@ -13,6 +13,7 @@ import SidebarResizeHandle, { clampSidebarWidth } from './components/Sidebar/Sid
 import HostKeyPrompt from './components/HostKeys/HostKeyPrompt'
 import McpApprovalPrompt from './components/Mcp/McpApprovalPrompt'
 import QuickConnectModal from './components/QuickConnect/QuickConnectModal'
+import CopyPublicKeyModal from './components/SshKeys/CopyPublicKeyModal'
 import { useRecentsSync } from './lib/useRecentsSync'
 
 export const SIDEBAR_W = 220
@@ -30,6 +31,7 @@ export default function App() {
   const openDashboardTab = useAppStore(s => s.openDashboardTab)
   const isLocked = useAppStore(s => s.isLocked)
   const quickConnectTarget = useAppStore(s => s.quickConnectTarget)
+  const copyKeySessionId = useAppStore(s => s.copyKeySessionId)
   useRecentsSync()
 
   const sidebarExpanded = useAppStore(s => s.sidebarExpanded)
@@ -181,6 +183,9 @@ export default function App() {
       {showCommandPalette && <CommandPalette onClose={() => setShowCommandPalette(false)} />}
       {quickConnectTarget !== null && (
         <QuickConnectModal initialTarget={quickConnectTarget} onClose={() => useAppStore.getState().setQuickConnectTarget(null)} />
+      )}
+      {copyKeySessionId !== null && (
+        <CopyPublicKeyModal sessionId={copyKeySessionId} onClose={() => useAppStore.getState().setCopyKeySessionId(null)} />
       )}
       <HostKeyPrompt />
       <McpApprovalPrompt />

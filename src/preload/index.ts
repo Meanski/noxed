@@ -125,6 +125,15 @@ contextBridge.exposeInMainWorld('api', {
     readFile: (path: string) => ipcRenderer.invoke('fs:readFile', path),
   },
 
+  // SSH key pairs in ~/.ssh: list, generate, install on a saved server
+  sshKeys: {
+    list: () => ipcRenderer.invoke('sshkeys:list'),
+    defaultComment: () => ipcRenderer.invoke('sshkeys:defaultComment'),
+    generate: (request: { name: string; type: 'ed25519' | 'rsa'; passphrase?: string; comment?: string }) =>
+      ipcRenderer.invoke('sshkeys:generate', request),
+    install: (sessionId: string, publicKeyPath: string) => ipcRenderer.invoke('sshkeys:install', sessionId, publicKeyPath),
+  },
+
   // K8s
   k8s: {
     contexts: () => ipcRenderer.invoke('k8s:contexts'),

@@ -31,6 +31,7 @@ import { registerRdpHandlers, disposeRdpSessionsForSender } from './ipc/rdp'
 import { registerHostKeyHandlers } from './ipc/hostKeys'
 import { isSafeExternalUrl } from './ipc/security'
 import { registerKeyFileHandlers } from './ipc/keyFiles'
+import { registerSshKeyHandlers } from './ipc/sshKeys'
 import { registerMongoHandlers, disposeMongoClientsForSender } from './ipc/mongo'
 import { registerMcpHandlers, startMcpIfEnabled } from './ipc/mcp/mcp'
 import { buildAppMenu } from './menu'
@@ -161,6 +162,7 @@ app.whenReady().then(() => {
   registerUpdaterHandlers()
 
   registerKeyFileHandlers()
+  registerSshKeyHandlers()
 
   createWindow()
   checkForUpdatesOnStartup()

@@ -1,12 +1,15 @@
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
-import { realpathSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 
 const MAX_KEY_FILE_SIZE = 64 * 1024
 const MAX_KUBECONFIG_FILE_SIZE = 1024 * 1024
 
+/** The user's OpenSSH folder: where generated keys are written and listed from. */
+export const SSH_KEY_DIR = resolve(homedir(), '.ssh')
+
 const ALLOWED_KEY_DIRS = [
-  resolve(homedir(), '.ssh'),
+  SSH_KEY_DIR,
   resolve(homedir(), '.config', 'ssh'),
   resolve(homedir(), '.pem'),
 ]
@@ -82,6 +85,27 @@ function checkAllowedFile(rawPath: string, allowedDirs: string[], maxBytes: numb
 
 export function isAllowedKeyPath(rawPath: string): PathCheck {
   return checkAllowedFile(rawPath, ALLOWED_KEY_DIRS, MAX_KEY_FILE_SIZE, 'key')
+}
+
+/**
+ * Checks a key file about to be created: it must not exist yet and must land
+ * inside an allowed key directory, judged through symlinks like reads are.
+ * The caller still opens it exclusively, so a file appearing after this check
+ * is never overwritten.
+ */
+export function isAllowedNewKeyPath(rawPath: string): PathCheck {
+  const base = checkPathBase(rawPath)
+  if ('error' in base) return { ok: false, reason: base.error }
+  if (!isInsideAny(base.resolved, ALLOWED_KEY_DIRS) || !isInsideAny(realPathOrSelf(base.resolved), ALLOWED_KEY_DIRS.map(realPathOrSelf))) {
+    return { ok: false, reason: 'Access denied: key path must be inside an allowed directory' }
+  }
+  try {
+    lstatSync(base.resolved)
+    return { ok: false, reason: `${basename(base.resolved)} already exists` }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return { ok: false, reason: 'Key path is not accessible' }
+  }
+  return { ok: true, resolved: base.resolved }
 }
 
 export function isAllowedKubeconfigPath(rawPath: string): PathCheck {
