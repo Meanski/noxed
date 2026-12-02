@@ -6,7 +6,7 @@ import { getSessionById, Session } from './sessions'
 import { getCredential, isUnlocked } from './keychain'
 import { isAllowedKeyPath } from './security'
 import { getStoredSettings } from './settings'
-import { AuthError, ConnectionError, NotFoundError, ValidationError, toMessage } from './errors'
+import { AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError, toMessage } from './errors'
 import { describeSshError, SSH_HANDSHAKE_TIMEOUT_MS, verifiedHandshake } from './hostKeys'
 
 const SSH_ALGORITHMS: Algorithms = {
@@ -105,6 +105,17 @@ export function answerPromptsWith(password: string | undefined) {
   }
 }
 
+/**
+ * The typed error for a failed connect. ssh2 tags a rejected login with
+ * level 'client-authentication'; keeping that apart from network failures
+ * lets callers avoid retrying a login the server is counting against us.
+ */
+export function describeConnectFailure(err: unknown): Error {
+  const level = (err as { level?: unknown } | null)?.level
+  const message = describeSshError(err)
+  return level === 'client-authentication' ? new AuthRejectedError(message) : new ConnectionError(message)
+}
+
 export function connectRawClient(target: SshTarget): Promise<Client> {
   return new Promise((resolve, reject) => {
     const client = new Client()
@@ -119,7 +130,7 @@ export function connectRawClient(target: SshTarget): Promise<Client> {
     client.on('error', (err) => {
       if (!settled) {
         settled = true
-        reject(new ConnectionError(describeSshError(err)))
+        reject(describeConnectFailure(err))
       }
     })
 
@@ -316,26 +327,40 @@ export async function credentialsForSession(session: Session): Promise<{ passwor
   return { password }
 }
 
+/** Opens the connection a jump host provides; dedicated unless the caller shares connections. */
+export type UpstreamOpener = (sessionId: string) => Promise<ManagedSshConnection>
+
+/**
+ * Walks the jump-host chain from saved settings before anything connects, so
+ * a loop (A via B via A) fails fast instead of connecting or waiting forever.
+ */
+function assertJumpChainDepth(session: Session): void {
+  let hops = 0
+  let next = session.jumpHostId
+  while (next) {
+    if (++hops > MAX_JUMP_DEPTH) throw new ConnectionError(`Jump host chain deeper than ${MAX_JUMP_DEPTH} hops`)
+    next = getSessionById(next)?.jumpHostId
+  }
+}
+
 /**
  * Connects an SSH client for a saved session entirely in the main process:
- * credentials come from the OS keychain or allowlisted key files, and
- * jump-host chains are resolved recursively.
+ * credentials come from the OS keychain or allowlisted key files, and the
+ * jump host (if any) comes from `openUpstream`.
  */
-export async function connectSessionClient(sessionId: string, depth = 0): Promise<ManagedSshConnection> {
+export async function connectSessionClient(sessionId: string, openUpstream: UpstreamOpener = connectSessionClient): Promise<ManagedSshConnection> {
   const session = getSessionById(sessionId)
   if (!session) throw new NotFoundError(`Connection ${sessionId}`)
   if (!session.host || !session.username) {
     throw new ValidationError(`${session.label || sessionId} is missing a host or username`)
   }
+  assertJumpChainDepth(session)
 
   let upstream: ManagedSshConnection | null = null
   let sock: ClientChannel | undefined
 
   if (session.jumpHostId) {
-    if (depth >= MAX_JUMP_DEPTH) {
-      throw new ConnectionError(`Jump host chain deeper than ${MAX_JUMP_DEPTH} hops`)
-    }
-    upstream = await connectSessionClient(session.jumpHostId, depth + 1)
+    upstream = await openUpstream(session.jumpHostId)
     try {
       sock = await openJumpSocket(upstream.client, session.host, session.port)
     } catch (err) {

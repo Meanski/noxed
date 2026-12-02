@@ -3,11 +3,11 @@ import { Client, ClientChannel } from 'ssh2'
 import { randomUUID } from 'node:crypto'
 import { ConnectionError, OwnershipError, ValidationError, toMessage } from './errors'
 import { validateHost, validatePort } from './security'
-import { describeSshError, verifiedHandshake } from './hostKeys'
+import { verifiedHandshake } from './hostKeys'
 import {
   SSH_CONNECT_DEFAULTS,
   sshConnectOptions,
-  connectSessionClient,
+  describeConnectFailure,
   answerPromptsWith,
   defaultAuthMethods,
   agentForwardOptions,
@@ -15,16 +15,18 @@ import {
   openJumpSocket,
   ManagedSshConnection,
 } from './sshClients'
+import { acquireSessionClient, validateSshSessionId } from './sshPool'
 import { METRICS_COMMAND, parseMetricsOutput, RemoteMetrics, CpuStatSample } from './metrics'
 
 export { SSH_CONNECT_DEFAULTS, sshConnectOptions, parseKeepaliveIntervalMs } from './sshClients'
 
 interface ActiveStream {
   client: Client
-  stream: NodeJS.ReadWriteStream
+  stream: ClientChannel
   sender: WebContents
-  // Bastion chain when the session connects through a jump host
-  upstream?: ManagedSshConnection
+  // Lets go of the connection: ends a dedicated one (and its jump host), or
+  // releases this shell's hold on a saved host's shared connection.
+  release: () => void
 }
 
 interface SshConnectConfig {
@@ -74,9 +76,15 @@ function validateDimension(value: unknown, name: string): number {
   return value as number
 }
 
-function validateConnectConfig(config: unknown): SshConnectConfig {
+/**
+ * A saved connection is named by id and connects with credentials main holds,
+ * sharing the host's connection; anything else (quick connect, testing an
+ * unsaved form) passes its own settings and gets a connection of its own.
+ */
+function validateConnectRequest(config: unknown): { sessionId: string } | SshConnectConfig {
   if (!config || typeof config !== 'object') throw new ValidationError('Invalid SSH config')
   const candidate = config as Record<string, unknown>
+  if (candidate.sessionId !== undefined) return { sessionId: validateSshSessionId(candidate.sessionId) }
 
   const host = validateHost(candidate.host, 'SSH host')
   const port = validatePort(candidate.port, 'SSH port')
@@ -197,8 +205,7 @@ function disposeStream(streamId: string): void {
   if (!entry) return
   streams.delete(streamId)
   try { entry.stream.end() } catch (err) { console.error(`[ssh] end stream ${streamId}: ${toMessage(err)}`) }
-  try { entry.client.end() } catch (err) { console.error(`[ssh] end client ${streamId}: ${toMessage(err)}`) }
-  entry.upstream?.dispose()
+  entry.release()
 }
 
 export function disposeSshStreamsForSender(senderId: number): void {
@@ -207,113 +214,125 @@ export function disposeSshStreamsForSender(senderId: number): void {
   }
 }
 
-// Opens the interactive shell once the client is ready and wires its stream
-// events through to the renderer. `settle` guards against double-settling the
-// connect promise when 'error' fires after 'ready'.
-function openShell(
-  client: Client,
-  streamId: string,
-  sender: WebContents,
-  upstream: ManagedSshConnection | undefined,
-  settle: (fn: () => void) => void,
-  resolve: (id: string) => void,
-  reject: (err: Error) => void,
-): void {
-  client.setNoDelay(true)
-  client.shell({ term: 'xterm-256color' }, (err, stream) => {
-    if (err) {
-      client.end()
-      upstream?.dispose()
-      settle(() => reject(new ConnectionError(toMessage(err))))
-      return
-    }
-    streams.set(streamId, { client, stream, sender, upstream })
+// Opens the interactive shell on a connected client and wires its stream
+// events through to the renderer. `release` is called exactly once, when the
+// shell can't open or once it closes.
+function openShell(client: Client, sender: WebContents, release: () => void): Promise<string> {
+  const streamId = randomUUID()
+  return new Promise((resolve, reject) => {
+    client.shell({ term: 'xterm-256color' }, (err, stream) => {
+      if (err) {
+        release()
+        reject(new ConnectionError(toMessage(err)))
+        return
+      }
+      // The client closing ends the shell too; listen for both so the
+      // renderer always hears about it, and stop listening to a shared
+      // client once this shell is gone.
+      const onClosed = () => {
+        stopMetrics(streamId)
+        sendClosed(streamId)
+        if (streams.get(streamId)?.stream !== stream) return
+        streams.delete(streamId)
+        letGo()
+      }
+      const letGo = () => {
+        client.off('close', onClosed)
+        release()
+      }
+      streams.set(streamId, { client, stream, sender, release: letGo })
 
-    stream.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
-    stream.stderr.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
+      stream.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
+      stream.stderr.on('data', (data: Buffer) => sendData(streamId, data.toString('utf8')))
+      stream.on('close', onClosed)
+      client.on('close', onClosed)
 
-    stream.on('close', () => {
-      stopMetrics(streamId)
-      sendClosed(streamId)
-      streams.delete(streamId)
-      upstream?.dispose()
+      resolve(streamId)
     })
-
-    settle(() => resolve(streamId))
   })
 }
 
-export function registerSshHandlers(): void {
-  ipcMain.handle(
-    'ssh:connect',
-    async (event: IpcMainInvokeEvent, rawConfig: unknown) => {
-      const config = validateConnectConfig(rawConfig)
+async function connectSharedShell(sessionId: string, sender: WebContents): Promise<string> {
+  const conn = await acquireSessionClient(sessionId)
+  return openShell(conn.client, sender, conn.dispose)
+}
 
-      // Jump-host credentials are resolved in main from the saved session —
-      // the renderer only ever names the bastion, never holds its secrets.
-      let upstream: ManagedSshConnection | undefined
-      let sock: ClientChannel | undefined
-      if (config.jumpHostId) {
-        upstream = await connectSessionClient(config.jumpHostId)
-        try {
-          sock = await openJumpSocket(upstream.client, config.host, config.port)
-        } catch (err) {
-          upstream.dispose()
-          throw err
-        }
-      }
-
-      return new Promise<string>((resolve, reject) => {
-        const client = new Client()
-        const streamId = randomUUID()
-        let settled = false
-        const settle = (fn: () => void) => {
-          if (settled) return
-          settled = true
-          fn()
-        }
-        const fail = (err: Error) => {
-          if (settled) return
-          settled = true
-          reject(err)
-        }
-
-        client.on('keyboard-interactive', answerPromptsWith(config.password))
-
-        client.on('ready', () => openShell(client, streamId, event.sender, upstream, settle, resolve, reject))
-
-        client.on('error', (err) => {
-          if (!settled) {
-            upstream?.dispose()
-            fail(new ConnectionError(describeSshError(err)))
-            return
-          }
-          // Already-connected clients can also emit 'error' — surface as close.
-          stopMetrics(streamId)
-          sendClosed(streamId)
-          streams.delete(streamId)
-          try { client.end() } catch (e) { console.error(`[ssh] end after error ${streamId}: ${toMessage(e)}`) }
-          upstream?.dispose()
-        })
-
-        client.connect({
-          host: config.host,
-          port: config.port,
-          username: config.username,
-          password: config.password,
-          privateKey: config.privateKey,
-          sock,
-          agent: localAgent(),
-          ...agentForwardOptions(config.agentForward),
-          tryKeyboard: true,
-          authHandler: config.password || config.privateKey ? undefined : defaultAuthMethods(config.username),
-          ...sshConnectOptions(),
-          ...verifiedHandshake(client, config.host, config.port),
-          algorithms: { ...SSH_CONNECT_DEFAULTS.algorithms },
-        })
-      })
+async function connectDedicatedShell(config: SshConnectConfig, sender: WebContents): Promise<string> {
+  // Jump-host credentials are resolved in main from the saved session —
+  // the renderer only ever names the bastion, never holds its secrets.
+  let upstream: ManagedSshConnection | undefined
+  let sock: ClientChannel | undefined
+  if (config.jumpHostId) {
+    upstream = await acquireSessionClient(config.jumpHostId)
+    try {
+      sock = await openJumpSocket(upstream.client, config.host, config.port)
+    } catch (err) {
+      upstream.dispose()
+      throw err
     }
-  )
+  }
+
+  const client = new Client()
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    try { client.end() } catch (e) { console.error(`[ssh] end client: ${toMessage(e)}`) }
+    upstream?.dispose()
+  }
+
+  // The executor can also throw (defaultAuthMethods refuses while locked).
+  await new Promise<void>((resolve, reject) => {
+    let ready = false
+    client.on('keyboard-interactive', answerPromptsWith(config.password))
+    client.on('ready', () => {
+      ready = true
+      client.setNoDelay(true)
+      resolve()
+    })
+    client.on('error', (err) => {
+      if (!ready) {
+        reject(describeConnectFailure(err))
+        return
+      }
+      // Already-connected clients can also emit 'error'; ending the client
+      // closes the shell, which reports the close to the renderer.
+      release()
+    })
+    client.on('close', () => {
+      if (!ready) reject(new ConnectionError('Connection closed before login finished'))
+      release()
+    })
+
+    client.connect({
+      host: config.host,
+      port: config.port,
+      username: config.username,
+      password: config.password,
+      privateKey: config.privateKey,
+      sock,
+      agent: localAgent(),
+      ...agentForwardOptions(config.agentForward),
+      tryKeyboard: true,
+      authHandler: config.password || config.privateKey ? undefined : defaultAuthMethods(config.username),
+      ...sshConnectOptions(),
+      ...verifiedHandshake(client, config.host, config.port),
+      algorithms: { ...SSH_CONNECT_DEFAULTS.algorithms },
+    })
+  }).catch((err: unknown) => {
+    release()
+    throw err
+  })
+  return openShell(client, sender, release)
+}
+
+export function registerSshHandlers(): void {
+  ipcMain.handle('ssh:connect', async (event: IpcMainInvokeEvent, rawConfig: unknown) => {
+    const request = validateConnectRequest(rawConfig)
+    return 'sessionId' in request
+      ? connectSharedShell(request.sessionId, event.sender)
+      : connectDedicatedShell(request, event.sender)
+  })
 
   ipcMain.on('ssh:data', (event: IpcMainEvent, rawStreamId: unknown, rawData: unknown) => {
     let entry: ActiveStream | undefined

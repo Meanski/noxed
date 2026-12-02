@@ -1,11 +1,13 @@
 import { ipcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { connectSessionClient, ManagedSshConnection } from './sshClients'
+import type { ClientChannel } from 'ssh2'
+import type { ManagedSshConnection } from './sshClients'
+import { acquireSessionClient } from './sshPool'
 import { getSessionById } from './sessions'
 import { NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 
-// Runs one command across several hosts over short-lived SSH connections,
-// streaming output back per host. The renderer owns presentation; this module
+// Runs one command across several hosts over each host's shared SSH
+// connection, streaming output back per host. The renderer owns presentation; this module
 // owns connections, limits, and teardown.
 
 const MAX_HOSTS = 50
@@ -13,9 +15,16 @@ const MAX_COMMAND_LENGTH = 4096
 const MAX_OUTPUT_PER_HOST = 1024 * 1024
 const RUN_TIMEOUT_MS = 120_000
 
+// The connection is shared with the rest of noxed, so finishing a host closes
+// its command channel rather than the connection.
+interface HostRun {
+  conn: ManagedSshConnection
+  channel?: ClientChannel
+}
+
 interface ActiveRun {
   sender: WebContents
-  connections: Map<string, ManagedSshConnection>
+  connections: Map<string, HostRun>
   timers: Set<NodeJS.Timeout>
   finished: Set<string>
   pending: number
@@ -46,10 +55,10 @@ export function validateRunRequest(rawSessionIds: unknown, rawCommand: unknown):
 function finishHost(run: ActiveRun, runId: string, sessionId: string, exitCode: number | null, error: string | null): void {
   if (run.cancelled || run.finished.has(sessionId)) return
   run.finished.add(sessionId)
-  const conn = run.connections.get(sessionId)
-  if (conn) {
+  const host = run.connections.get(sessionId)
+  if (host) {
     run.connections.delete(sessionId)
-    conn.dispose()
+    releaseHost(host)
   }
   if (!run.sender.isDestroyed()) {
     run.sender.send('runner:done', runId, sessionId, exitCode, error)
@@ -58,13 +67,18 @@ function finishHost(run: ActiveRun, runId: string, sessionId: string, exitCode: 
   if (run.pending <= 0) disposeRun(runId)
 }
 
+function releaseHost(host: HostRun): void {
+  try { host.channel?.close() } catch (err) { console.error(`[runner] close channel: ${toMessage(err)}`) }
+  host.conn.dispose()
+}
+
 function disposeRun(runId: string): void {
   const run = runs.get(runId)
   if (!run) return
   runs.delete(runId)
   run.cancelled = true
   for (const timer of run.timers) clearTimeout(timer)
-  for (const conn of run.connections.values()) conn.dispose()
+  for (const host of run.connections.values()) releaseHost(host)
   run.connections.clear()
 }
 
@@ -77,19 +91,22 @@ export function disposeRunsForSender(senderId: number): void {
 async function runOnHost(run: ActiveRun, runId: string, sessionId: string, command: string): Promise<void> {
   let conn: ManagedSshConnection
   try {
-    conn = await connectSessionClient(sessionId)
+    conn = await acquireSessionClient(sessionId)
   } catch (err) {
     finishHost(run, runId, sessionId, null, toMessage(err))
     return
   }
   if (run.cancelled) { conn.dispose(); return }
-  run.connections.set(sessionId, conn)
+  const host: HostRun = { conn }
+  run.connections.set(sessionId, host)
 
   conn.client.exec(command, (err, stream) => {
     if (err) {
       finishHost(run, runId, sessionId, null, toMessage(err))
       return
     }
+    if (run.cancelled || run.finished.has(sessionId)) { stream.close(); return }
+    host.channel = stream
 
     let sent = 0
     const timer = setTimeout(() => {

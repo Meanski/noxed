@@ -56,3 +56,20 @@ export async function resolveSshCredentials(session: Session, { requirePassword 
   }
   return { password }
 }
+
+// Saved sessions are named by id so main logs in with its own copy of the
+// credentials and shares one connection per host across tabs, panes, files
+// and metrics. Quick-connect sessions only exist here, so they pass their own.
+export async function sshConnectRequest(session: Session): Promise<Record<string, unknown>> {
+  if (!session.adhoc) return { sessionId: session.id }
+  const { password, privateKey } = await resolveSshCredentials(session)
+  return {
+    host: session.host,
+    port: session.port,
+    username: session.username,
+    password,
+    privateKey,
+    jumpHostId: session.jumpHostId,
+    agentForward: session.agentForward,
+  }
+}

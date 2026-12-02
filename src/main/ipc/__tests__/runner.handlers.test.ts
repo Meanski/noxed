@@ -19,8 +19,8 @@ vi.mock('electron', () => ({
   },
 }))
 
-vi.mock('../sshClients', () => ({
-  connectSessionClient: vi.fn(),
+vi.mock('../sshPool', () => ({
+  acquireSessionClient: vi.fn(),
 }))
 
 vi.mock('../sessions', () => ({
@@ -28,7 +28,7 @@ vi.mock('../sessions', () => ({
 }))
 
 import { registerRunnerHandlers, disposeRunsForSender } from '../runner'
-import { connectSessionClient } from '../sshClients'
+import { acquireSessionClient } from '../sshPool'
 import { getSessionById } from '../sessions'
 import type { Session } from '../sessions'
 import { NotFoundError, OwnershipError, ValidationError } from '../errors'
@@ -37,6 +37,7 @@ registerRunnerHandlers()
 
 interface FakeExecStream extends EventEmitter {
   stderr: EventEmitter
+  close: ReturnType<typeof vi.fn>
 }
 
 interface FakeConn {
@@ -48,6 +49,7 @@ interface FakeConn {
 function makeStream(): FakeExecStream {
   const stream = new EventEmitter() as FakeExecStream
   stream.stderr = new EventEmitter()
+  stream.close = vi.fn()
   return stream
 }
 
@@ -121,7 +123,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
-  vi.mocked(connectSessionClient).mockReset()
+  vi.mocked(acquireSessionClient).mockReset()
 })
 
 describe('runner:run validation', () => {
@@ -147,7 +149,7 @@ describe('runner:run validation', () => {
 
   it('accepts sessions without an explicit type as SSH', async () => {
     vi.mocked(getSessionById).mockReturnValue({ ...sshSession('s1'), type: undefined })
-    vi.mocked(connectSessionClient).mockResolvedValue(makeConn() as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(makeConn() as never)
     expect(run(makeEvent())).toMatch(/^[0-9a-f-]{36}$/i)
     await flush()
   })
@@ -156,14 +158,14 @@ describe('runner:run validation', () => {
 describe('runner:run execution', () => {
   it('executes the command per host and streams stdout/stderr to the renderer', async () => {
     const conn = makeConn()
-    vi.mocked(connectSessionClient).mockResolvedValue(conn as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
     const event = makeEvent()
 
     const runId = run(event, ['s1'], 'uptime')
     expect(runId).toMatch(/^[0-9a-f-]{36}$/i)
     await flush()
 
-    expect(connectSessionClient).toHaveBeenCalledWith('s1')
+    expect(acquireSessionClient).toHaveBeenCalledWith('s1')
     expect(conn.execCalls).toHaveLength(1)
     expect(conn.execCalls[0].command).toBe('uptime')
 
@@ -183,7 +185,7 @@ describe('runner:run execution', () => {
   it('runs on every host and reports each outcome independently', async () => {
     const conns = [makeConn(), makeConn()]
     let next = 0
-    vi.mocked(connectSessionClient).mockImplementation(async () => conns[next++] as never)
+    vi.mocked(acquireSessionClient).mockImplementation(async () => conns[next++] as never)
     const event = makeEvent()
 
     const runId = run(event, ['s1', 's2'], 'hostname')
@@ -205,7 +207,7 @@ describe('runner:run execution', () => {
   })
 
   it('reports a connection failure without an exit code', async () => {
-    vi.mocked(connectSessionClient).mockRejectedValue(new Error('no route to host'))
+    vi.mocked(acquireSessionClient).mockRejectedValue(new Error('no route to host'))
     const event = makeEvent()
     const runId = run(event)
     await flush()
@@ -214,7 +216,7 @@ describe('runner:run execution', () => {
 
   it('reports an exec failure and disposes the connection', async () => {
     const conn = makeConn()
-    vi.mocked(connectSessionClient).mockResolvedValue(conn as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
     const event = makeEvent()
     const runId = run(event)
     await flush()
@@ -227,7 +229,7 @@ describe('runner:run execution', () => {
   it('times out after 120s and ignores the late close', async () => {
     vi.useFakeTimers()
     const conn = makeConn()
-    vi.mocked(connectSessionClient).mockResolvedValue(conn as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
     const event = makeEvent()
     const runId = run(event)
     await flush()
@@ -237,6 +239,9 @@ describe('runner:run execution', () => {
     await vi.advanceTimersByTimeAsync(120_000)
 
     expect(event.sender.send).toHaveBeenCalledWith('runner:done', runId, 's1', null, 'Timed out after 120s')
+    // The connection is shared, so the command's own channel is what stops
+    expect(stream.close).toHaveBeenCalled()
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
 
     // The eventual close of the dead stream must not double-report the host
     stream.emit('close', 0)
@@ -245,7 +250,7 @@ describe('runner:run execution', () => {
 
   it('stops forwarding output past the per-host cap', async () => {
     const conn = makeConn()
-    vi.mocked(connectSessionClient).mockResolvedValue(conn as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
     const event = makeEvent()
     run(event)
     await flush()
@@ -260,7 +265,7 @@ describe('runner:run execution', () => {
 
   it('does not send output or completion to a destroyed renderer', async () => {
     const conn = makeConn()
-    vi.mocked(connectSessionClient).mockResolvedValue(conn as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
     const event = makeEvent()
     run(event)
     await flush()
@@ -285,7 +290,7 @@ describe('runner:cancel', () => {
 
   it('refuses to cancel another window\'s run', async () => {
     const conn = makeConn()
-    vi.mocked(connectSessionClient).mockResolvedValue(conn as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
     const owner = makeEvent()
     const runId = run(owner)
     await flush()
@@ -296,7 +301,7 @@ describe('runner:cancel', () => {
   it('disposes connections and timers, and later stream events are ignored', async () => {
     vi.useFakeTimers()
     const conn = makeConn()
-    vi.mocked(connectSessionClient).mockResolvedValue(conn as never)
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
     const event = makeEvent()
     const runId = run(event)
     await flush()
@@ -305,6 +310,7 @@ describe('runner:cancel', () => {
     conn.execCalls[0].cb(null, stream)
     cancel(event, runId)
     expect(conn.dispose).toHaveBeenCalled()
+    expect(stream.close).toHaveBeenCalled()
 
     // Neither the timeout nor the eventual close report anything after cancel
     await vi.advanceTimersByTimeAsync(120_000)
@@ -315,7 +321,7 @@ describe('runner:cancel', () => {
   it('disposes a connection that finishes connecting after the cancel', async () => {
     const conn = makeConn()
     let release: (value: FakeConn) => void = () => {}
-    vi.mocked(connectSessionClient).mockImplementation(
+    vi.mocked(acquireSessionClient).mockImplementation(
       () => new Promise((resolve) => { release = resolve as never }) as never
     )
     const event = makeEvent()
@@ -331,11 +337,27 @@ describe('runner:cancel', () => {
   })
 })
 
+describe('runner on shared connections', () => {
+  it('closes a command channel that opens after the run was cancelled', async () => {
+    const conn = makeConn()
+    vi.mocked(acquireSessionClient).mockResolvedValue(conn as never)
+    const event = makeEvent()
+    const runId = run(event)
+    await flush()
+
+    cancel(event, runId)
+    const stream = makeStream()
+    conn.execCalls[0].cb(null, stream)
+    expect(stream.close).toHaveBeenCalled()
+    expect(doneCalls(event)).toHaveLength(0)
+  })
+})
+
 describe('disposeRunsForSender', () => {
   it('tears down only the runs owned by that sender', async () => {
     const conns = [makeConn(), makeConn()]
     let next = 0
-    vi.mocked(connectSessionClient).mockImplementation(async () => conns[next++] as never)
+    vi.mocked(acquireSessionClient).mockImplementation(async () => conns[next++] as never)
 
     const mine = makeEvent()
     const theirs = makeEvent()

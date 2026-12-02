@@ -1,7 +1,8 @@
 import type { SFTPWrapper } from 'ssh2'
 import { ConnectionError, NotFoundError, ValidationError, toMessage } from '../errors'
 import { getSessionById, listSessions, type Session } from '../sessions'
-import { connectSessionClient, execCapture, type ManagedSshConnection } from '../sshClients'
+import { execCapture } from '../sshClients'
+import { acquireSessionClient } from '../sshPool'
 import { listDir, readTextFile } from '../sftp'
 import { blockedShellCommandReason } from '../security'
 import { requestApproval } from './mcpApprovals'
@@ -44,14 +45,18 @@ function timeoutSeconds(args: Record<string, unknown>): number {
   return raw as number
 }
 
-/** Runs `action` with an SFTP view of the session, closing the connection after. */
+/** Runs `action` with an SFTP view of the session over its shared connection, closing the SFTP channel after. */
 async function withFiles<T>(session: Session, action: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
-  const conn: ManagedSshConnection = await connectSessionClient(session.id)
+  const conn = await acquireSessionClient(session.id)
   try {
     const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
       conn.client.sftp((err, channel) => (err ? reject(new ConnectionError(toMessage(err))) : resolve(channel)))
     })
-    return await action(sftp)
+    try {
+      return await action(sftp)
+    } finally {
+      sftp.end()
+    }
   } finally {
     conn.dispose()
   }
@@ -94,7 +99,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
       const blocked = blockedShellCommandReason(command)
       if (blocked) throw new ValidationError(`Refused: ${blocked}`)
       await requestApproval('command', session.id, label(session), command)
-      const conn = await connectSessionClient(session.id)
+      const conn = await acquireSessionClient(session.id)
       try {
         const { stdout, stderr, code, truncated } = await execCapture(conn.client, command, { timeoutMs: timeout * 1000, maxBytes: MAX_OUTPUT_BYTES })
         const parts = [`exit code: ${code ?? 'none (terminated by a signal)'}`]

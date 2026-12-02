@@ -57,11 +57,13 @@ vi.mock('node:fs/promises', () => ({
 
 import { dialog, BrowserWindow } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
-import { registerSessionHandlers, getSessionById, listSessions, type Session } from '../sessions'
+import { registerSessionHandlers, getSessionById, listSessions, onSessionConnectionChanged, type Session } from '../sessions'
 import { saveCredential, getCredential, deleteCredentials, isUnlocked } from '../keychain'
 import { ValidationError } from '../errors'
 
 registerSessionHandlers()
+const connectionChanged = vi.fn()
+onSessionConnectionChanged(connectionChanged)
 
 interface StoredSession extends Session {
   password?: string
@@ -234,6 +236,36 @@ describe('sessions:update', () => {
     const updated = await invoke<Promise<Session | undefined>>('sessions:update', 'missing', { label: 'x' })
     expect(updated).toBeUndefined()
     expect(stored()[0].label).toBe('Prod')
+  })
+})
+
+describe('connection change notifications', () => {
+  it('fires when a setting that affects connecting changes', async () => {
+    seed([makeSession()])
+    await invoke<Promise<Session>>('sessions:update', 'session-1', { host: 'new.example.com' })
+    expect(connectionChanged).toHaveBeenCalledWith('session-1')
+  })
+
+  it('fires when the password is replaced or cleared', async () => {
+    seed([makeSession()])
+    await invoke<Promise<Session>>('sessions:update', 'session-1', { password: 'new-pw' })
+    await invoke<Promise<Session>>('sessions:update', 'session-1', { password: '' })
+    expect(connectionChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('stays quiet for cosmetic edits, or settings saved unchanged', async () => {
+    seed([makeSession()])
+    await invoke<Promise<Session>>('sessions:update', 'session-1', { label: 'Renamed', color: '#fff', isFavorite: true, group: 'web' })
+    await invoke<Promise<Session>>('sessions:update', 'session-1', { host: 'prod.example.com', port: 22 })
+    expect(connectionChanged).not.toHaveBeenCalled()
+  })
+
+  it('fires for deleted sessions, including clearAll', async () => {
+    seed([makeSession(), makeSession({ id: 'session-2' })])
+    await invoke<Promise<void>>('sessions:delete', 'session-1')
+    expect(connectionChanged).toHaveBeenCalledWith('session-1')
+    await invoke<Promise<void>>('sessions:clearAll')
+    expect(connectionChanged).toHaveBeenCalledWith('session-2')
   })
 })
 

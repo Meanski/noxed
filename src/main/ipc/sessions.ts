@@ -56,6 +56,22 @@ const store = new Store<StoreSchema>({
   defaults: { sessions: [] }
 })
 
+// Fields that change how noxed connects; editing anything else (colour,
+// group, favourite) must not drop or re-open connections.
+const CONNECTION_FIELDS = ['host', 'port', 'username', 'authType', 'keyPath', 'jumpHostId', 'agentForward'] as const
+
+type SessionChangeListener = (sessionId: string) => void
+const changeListeners = new Set<SessionChangeListener>()
+
+/** Calls `listener` when a saved connection's connection settings or credentials change, or it is deleted. */
+export function onSessionConnectionChanged(listener: SessionChangeListener): void {
+  changeListeners.add(listener)
+}
+
+function notifyConnectionChanged(sessionId: string): void {
+  for (const listener of changeListeners) listener(sessionId)
+}
+
 export function getSessionById(id: string): Session | undefined {
   const found = (store.get('sessions') as LegacySession[]).find((s) => s.id === id)
   if (!found) return undefined
@@ -130,8 +146,11 @@ export function registerSessionHandlers(): void {
     }
 
     const sessions = store.get('sessions')
+    const previous = sessions.find((s) => s.id === id)
     const updated = sessions.map((s) => (s.id === id ? { ...s, ...rest } : s))
     store.set('sessions', updated)
+    const connectionChanged = password !== undefined || CONNECTION_FIELDS.some((key) => key in rest && rest[key] !== previous?.[key])
+    if (connectionChanged) notifyConnectionChanged(id)
     return updated.find((s) => s.id === id)
   })
 
@@ -139,6 +158,7 @@ export function registerSessionHandlers(): void {
     await deleteCredentials(id)
     const sessions = store.get('sessions').filter((s) => s.id !== id)
     store.set('sessions', sessions)
+    notifyConnectionChanged(id)
   })
 
   // Returns credentials for a session — requires the app to be unlocked
@@ -160,6 +180,7 @@ export function registerSessionHandlers(): void {
       await deleteCredentials(s.id)
     }
     store.set('sessions', [])
+    for (const s of sessions) notifyConnectionChanged(s.id)
   })
 
   // Backup of connection settings only — credentials stay in the keychain

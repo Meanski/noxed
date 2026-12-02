@@ -29,16 +29,24 @@ vi.mock('../ssh', () => ({
 }))
 vi.mock('../sshClients', async (importOriginal) => ({
   answerPromptsWith: (await importOriginal<typeof import('../sshClients')>()).answerPromptsWith,
-  connectSessionClient: vi.fn(),
+  describeConnectFailure: (await importOriginal<typeof import('../sshClients')>()).describeConnectFailure,
   openJumpSocket: vi.fn(),
   defaultAuthMethods: vi.fn(() => [{ type: 'agent', username: 'u', agent: '/sock' }]),
   localAgent: vi.fn(() => ({ socketPath: '/sock' })),
+}))
+vi.mock('../sshPool', () => ({
+  acquireSessionClient: vi.fn(),
+  validateSshSessionId: vi.fn((id: unknown) => {
+    if (id !== 'saved-1') throw new Error('Connection not found')
+    return id
+  }),
 }))
 
 import { ipcMain } from 'electron'
 import * as ssh2 from 'ssh2'
 import { getOwnedSshClient } from '../ssh'
-import { connectSessionClient, openJumpSocket } from '../sshClients'
+import { openJumpSocket } from '../sshClients'
+import { acquireSessionClient } from '../sshPool'
 import { registerSftpHandlers, disposeSftpClientsForSender } from '../sftp'
 import { ValidationError, NotFoundError, OwnershipError, ConnectionError } from '../errors'
 
@@ -86,6 +94,7 @@ function fakeSftp() {
     mkdir: vi.fn(),
     rmdir: vi.fn(),
     chmod: vi.fn(),
+    end: vi.fn(),
   }
 }
 
@@ -198,7 +207,7 @@ describe('sftp:connect standalone client', () => {
   it('routes through a jump host and passes the socket to connect', async () => {
     const event = makeEvent()
     const upstream = { client: { fake: true }, dispose: vi.fn() }
-    ;(connectSessionClient as Mock).mockResolvedValueOnce(upstream)
+    ;(acquireSessionClient as Mock).mockResolvedValueOnce(upstream)
     ;(openJumpSocket as Mock).mockResolvedValueOnce('jump-sock')
     const pending = handler('sftp:connect')(event, { ...BASE_CONFIG, password: 'pw', jumpHostId: 'jump-1' }) as Promise<string>
     await vi.waitFor(() => expect(openJumpSocket).toHaveBeenCalledWith(upstream.client, 'sftp.example.com', 22))
@@ -212,7 +221,7 @@ describe('sftp:connect standalone client', () => {
 
   it('disposes the jump connection when the jump socket cannot open', async () => {
     const upstream = { client: {}, dispose: vi.fn() }
-    ;(connectSessionClient as Mock).mockResolvedValueOnce(upstream)
+    ;(acquireSessionClient as Mock).mockResolvedValueOnce(upstream)
     ;(openJumpSocket as Mock).mockRejectedValueOnce(new Error('jump refused'))
     await expect(handler('sftp:connect')(makeEvent(), { ...BASE_CONFIG, jumpHostId: 'jump-1' }))
       .rejects.toThrow('jump refused')
@@ -334,10 +343,11 @@ describe('sftp:disconnect and sender cleanup', () => {
     expect(handler('sftp:disconnect')(makeEvent(), randomUUID())).toBeUndefined()
   })
 
-  it('does not end a shared (stream-backed) client on disconnect', async () => {
-    const { clientId, client, event } = await connectViaStream()
+  it('does not end a shared (stream-backed) client on disconnect, only its sftp channel', async () => {
+    const { clientId, client, sftp, event } = await connectViaStream()
     handler('sftp:disconnect')(event, clientId)
     expect(client.end).not.toHaveBeenCalled()
+    expect(sftp.end).toHaveBeenCalled()
     expect(() => handler('sftp:list')(event, clientId, '/tmp')).toThrow(NotFoundError)
   })
 
@@ -351,5 +361,36 @@ describe('sftp:disconnect and sender cleanup', () => {
     disposeSftpClientsForSender(event.sender.id)
     expect(client.end).toHaveBeenCalled()
     expect(() => handler('sftp:list')(event, clientId, '/tmp')).toThrow(NotFoundError)
+  })
+})
+
+describe('sftp:connect for a saved session', () => {
+  function sharedConn() {
+    const sftp = fakeSftp()
+    return { sftp, conn: { client: { sftp: vi.fn((cb: (e: Error | null, s: unknown) => void) => cb(null, sftp)), end: vi.fn() }, dispose: vi.fn() } }
+  }
+
+  it('opens the channel on the shared connection without any credentials from the renderer', async () => {
+    const { sftp, conn } = sharedConn()
+    ;(acquireSessionClient as Mock).mockResolvedValueOnce(conn)
+    const event = makeEvent()
+    const clientId = await handler('sftp:connect')(event, { sessionId: 'saved-1' })
+    expect(acquireSessionClient).toHaveBeenLastCalledWith('saved-1')
+
+    handler('sftp:disconnect')(event, clientId)
+    expect(sftp.end).toHaveBeenCalled()
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
+    expect(conn.client.end).not.toHaveBeenCalled()
+  })
+
+  it('releases the shared connection when the sftp subsystem is refused', async () => {
+    const conn = { client: { sftp: vi.fn((cb: (e: Error | null) => void) => cb(new Error('subsystem request failed'))) }, dispose: vi.fn() }
+    ;(acquireSessionClient as Mock).mockResolvedValueOnce(conn)
+    await expect(handler('sftp:connect')(makeEvent(), { sessionId: 'saved-1' })).rejects.toBeInstanceOf(ConnectionError)
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('validates the saved session id', () => {
+    expect(() => handler('sftp:connect')(makeEvent(), { sessionId: 'nope' })).toThrow('Connection not found')
   })
 })

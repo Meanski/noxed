@@ -15,11 +15,13 @@ vi.mock('../../sessions', () => ({
   listSessions: () => state.sessions,
   getSessionById: (id: string) => state.sessions.find((s) => s.id === id),
 }))
-vi.mock('../../sshClients', () => ({
-  connectSessionClient: vi.fn(async () => ({
+vi.mock('../../sshPool', () => ({
+  acquireSessionClient: vi.fn(async () => ({
     client: { sftp: (cb: (err: Error | null, sftp: unknown) => void) => cb(null, state.sftp) },
     dispose,
   })),
+}))
+vi.mock('../../sshClients', () => ({
   execCapture: vi.fn(async () => state.exec),
 }))
 vi.mock('../mcpApprovals', () => ({
@@ -97,16 +99,19 @@ describe('list_directory and read_file', () => {
       readdir: (_p: string, cb: (e: null, l: unknown[]) => void) => cb(null, [{ filename: 'syslog', attrs: stats }]),
       stat: (_p: string, cb: (e: null, s: unknown) => void) => cb(null, stats),
       createReadStream: () => Readable.from([Buffer.from('ok\n')]),
+      end: vi.fn(),
     }
     expect(await tool('list_directory').run({ connection_id: 's1', path: '/var/log' })).toContain('syslog')
     expect(requestApproval).toHaveBeenLastCalledWith('read', 's1', 'web-01', 'list /var/log')
     expect(await tool('read_file').run({ connection_id: 's1', path: '/etc/motd' })).toBe('ok\n')
     expect(requestApproval).toHaveBeenLastCalledWith('read', 's1', 'web-01', 'read /etc/motd')
     expect(dispose).toHaveBeenCalledTimes(2)
+    // The SSH connection is shared, so each tool closes its own SFTP channel
+    expect(state.sftp.end).toHaveBeenCalledTimes(2)
   })
 
   it('shows an empty directory as such', async () => {
-    state.sftp = { readdir: (_p: string, cb: (e: null, l: unknown[]) => void) => cb(null, []) }
+    state.sftp = { readdir: (_p: string, cb: (e: null, l: unknown[]) => void) => cb(null, []), end: vi.fn() }
     expect(await tool('list_directory').run({ connection_id: 's1', path: '/empty' })).toBe('(empty)')
   })
 })

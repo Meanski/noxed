@@ -15,7 +15,8 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerSshHandlers, disposeSshStreamsForSender } from './ipc/ssh'
 import { registerSftpHandlers, disposeSftpClientsForSender } from './ipc/sftp'
 import { registerK8sHandlers, disposeK8sSessionsForSender } from './ipc/k8s'
-import { registerSessionHandlers } from './ipc/sessions'
+import { registerSessionHandlers, onSessionConnectionChanged } from './ipc/sessions'
+import { disposeSharedConnections, resetSharedConnection } from './ipc/sshPool'
 import { registerSshConfigHandlers } from './ipc/sshConfig'
 import { registerTunnelHandlers, disposeAllTunnels } from './ipc/tunnels'
 import { registerDockerHandlers, disposeDockerSessionsForSender } from './ipc/docker'
@@ -140,6 +141,7 @@ app.whenReady().then(() => {
 
   registerKeychainHandlers()
   registerSessionHandlers()
+  onSessionConnectionChanged(resetSharedConnection)
   registerSshConfigHandlers()
   registerTunnelHandlers()
   registerDockerHandlers()
@@ -175,4 +177,5 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
   disposeAllTunnels()
+  disposeSharedConnections()
 })

@@ -14,13 +14,16 @@ vi.mock('electron-store', () => ({
     set(key: string, value: unknown) { this.data.set(key, value) }
   },
 }))
-vi.mock('../sshClients', async (importOriginal) => ({
-  execCapture: (await importOriginal<typeof import('../sshClients')>()).execCapture,
-  connectSessionClient: vi.fn(),
+vi.mock('../sshPool', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../sshPool')>()),
+  acquireSessionClient: vi.fn(),
+}))
+vi.mock('../sessions', () => ({
+  getSessionById: vi.fn((id: string) => (id === 'missing' ? undefined : { id, label: id, host: 'h', port: 22, username: 'u', authType: 'agent', createdAt: 0 })),
 }))
 
 import { ipcMain } from 'electron'
-import { connectSessionClient } from '../sshClients'
+import { acquireSessionClient } from '../sshPool'
 import {
   parseJsonLines,
   validateContainerRef,
@@ -114,7 +117,7 @@ function makeEvent(): FakeEvent {
 
 async function connectDocker(event: FakeEvent = makeEvent()) {
   const conn = fakeConn()
-  ;(connectSessionClient as Mock).mockResolvedValueOnce(conn)
+  ;(acquireSessionClient as Mock).mockResolvedValueOnce(conn)
   const id = (await handler('docker:connect')(event, 'session-1')) as string
   return { id, conn, event }
 }
@@ -150,6 +153,20 @@ describe('docker:connect / docker:disconnect', () => {
     const { id } = await connectDocker()
     expect(() => handler('docker:disconnect')(makeEvent(), id)).toThrow(OwnershipError)
     expect(() => handler('docker:disconnect')(makeEvent(), 7)).toThrow(ValidationError)
+  })
+
+  it('names a saved SSH connection and leases its shared client', async () => {
+    await expect(handler('docker:connect')(makeEvent(), 'missing')).rejects.toBeInstanceOf(NotFoundError)
+    await connectDocker()
+    expect(acquireSessionClient).toHaveBeenLastCalledWith('session-1')
+  })
+
+  it('stops listening to the shared client once disconnected', async () => {
+    const { id, conn, event } = await connectDocker()
+    expect(conn.client.listenerCount('close')).toBe(1)
+    handler('docker:disconnect')(event, id)
+    expect(conn.client.listenerCount('close')).toBe(0)
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('disposes the session when the SSH connection closes', async () => {

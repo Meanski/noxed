@@ -98,14 +98,22 @@ vi.mock('../sshClients', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../sshClients')>()
   return {
     ...actual,
-    connectSessionClient: vi.fn(),
     openJumpSocket: vi.fn(),
     defaultAuthMethods: vi.fn(() => undefined),
   }
 })
 
+vi.mock('../sshPool', () => ({
+  acquireSessionClient: vi.fn(),
+  validateSshSessionId: vi.fn((id: unknown) => {
+    if (id !== 'saved-1') throw new Error('Connection not found')
+    return id
+  }),
+}))
+
 import { registerSshHandlers, getOwnedSshClient, disposeSshStreamsForSender } from '../ssh'
-import { connectSessionClient, openJumpSocket } from '../sshClients'
+import { openJumpSocket } from '../sshClients'
+import { acquireSessionClient } from '../sshPool'
 import { METRICS_COMMAND } from '../metrics'
 import { ValidationError, OwnershipError, ConnectionError } from '../errors'
 
@@ -238,6 +246,8 @@ describe('ssh:connect', () => {
   it('settles only once when error follows ready', async () => {
     const { streamId, client, event } = await connect()
     client.emit('error', new Error('connection reset'))
+    expect(client.end).toHaveBeenCalled()
+    client.emit('close')
     expect(event.sender.send).toHaveBeenCalledWith('ssh:closed', streamId)
     expect(client.end).toHaveBeenCalled()
 
@@ -287,7 +297,7 @@ describe('ssh:connect through a jump host', () => {
   it('resolves the bastion in main and tunnels the leaf connection through it', async () => {
     const upstream = { client: {} as never, dispose: vi.fn() }
     const sock = { jump: 'socket' }
-    vi.mocked(connectSessionClient).mockResolvedValue(upstream)
+    vi.mocked(acquireSessionClient).mockResolvedValue(upstream)
     vi.mocked(openJumpSocket).mockResolvedValue(sock as never)
 
     const event = makeEvent()
@@ -295,7 +305,7 @@ describe('ssh:connect through a jump host', () => {
     // Let the awaited bastion connection settle so the leaf client is created
     await new Promise((r) => setImmediate(r))
 
-    expect(connectSessionClient).toHaveBeenCalledWith('bastion-session')
+    expect(acquireSessionClient).toHaveBeenCalledWith('bastion-session')
     expect(openJumpSocket).toHaveBeenCalledWith(upstream.client, 'example.com', 22)
 
     const client = fakeSsh.clients.at(-1)
@@ -312,7 +322,7 @@ describe('ssh:connect through a jump host', () => {
 
   it('disposes the bastion when the jump socket cannot be opened', async () => {
     const upstream = { client: {} as never, dispose: vi.fn() }
-    vi.mocked(connectSessionClient).mockResolvedValue(upstream)
+    vi.mocked(acquireSessionClient).mockResolvedValue(upstream)
     vi.mocked(openJumpSocket).mockRejectedValue(new ConnectionError('jump host unreachable'))
 
     const event = makeEvent()
@@ -323,7 +333,7 @@ describe('ssh:connect through a jump host', () => {
 
   it('disposes the bastion when the leaf connection fails', async () => {
     const upstream = { client: {} as never, dispose: vi.fn() }
-    vi.mocked(connectSessionClient).mockResolvedValue(upstream)
+    vi.mocked(acquireSessionClient).mockResolvedValue(upstream)
     vi.mocked(openJumpSocket).mockResolvedValue({} as never)
 
     const event = makeEvent()
@@ -334,6 +344,72 @@ describe('ssh:connect through a jump host', () => {
     client.emit('error', new Error('auth failed'))
     await expect(pending).rejects.toThrow(ConnectionError)
     expect(upstream.dispose).toHaveBeenCalled()
+  })
+})
+
+describe('ssh:connect for a saved session', () => {
+  function sharedConn() {
+    const client = new EventEmitter() as FakeSshClient
+    client.end = vi.fn()
+    client.shell = (_opts, cb) => {
+      client.lastShellStream = makeExecChannel()
+      cb(null, client.lastShellStream)
+    }
+    return { client, dispose: vi.fn() }
+  }
+
+  it('opens the shell on the shared connection, never taking credentials from the renderer', async () => {
+    const conn = sharedConn()
+    vi.mocked(acquireSessionClient).mockResolvedValueOnce(conn as never)
+    const event = makeEvent()
+    const streamId = await invokeConnect(event, { sessionId: 'saved-1', password: 'ignored' })
+    expect(acquireSessionClient).toHaveBeenLastCalledWith('saved-1')
+    expect(getOwnedSshClient(event as never, streamId)).toBe(conn.client)
+  })
+
+  it('releases its hold when the shell closes, without ending the shared client', async () => {
+    const conn = sharedConn()
+    vi.mocked(acquireSessionClient).mockResolvedValueOnce(conn as never)
+    const event = makeEvent()
+    const streamId = await invokeConnect(event, { sessionId: 'saved-1' })
+    conn.client.lastShellStream?.emit('close')
+    conn.client.lastShellStream?.emit('close')
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
+    expect(conn.client.end).not.toHaveBeenCalled()
+    expect(conn.client.listenerCount('close')).toBe(0)
+    expect(event.sender.send).toHaveBeenCalledWith('ssh:closed', streamId)
+  })
+
+  it('reports the shell closed when the shared connection drops', async () => {
+    const conn = sharedConn()
+    vi.mocked(acquireSessionClient).mockResolvedValueOnce(conn as never)
+    const event = makeEvent()
+    const streamId = await invokeConnect(event, { sessionId: 'saved-1' })
+    conn.client.emit('close')
+    expect(event.sender.send).toHaveBeenCalledWith('ssh:closed', streamId)
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops listening to the shared client on disconnect', async () => {
+    const conn = sharedConn()
+    vi.mocked(acquireSessionClient).mockResolvedValueOnce(conn as never)
+    const event = makeEvent()
+    const streamId = await invokeConnect(event, { sessionId: 'saved-1' })
+    await ipc.handlers.get('ssh:disconnect')?.(event, streamId)
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
+    expect(conn.client.listenerCount('close')).toBe(0)
+  })
+
+  it('releases the shared connection when the shell is refused', async () => {
+    const conn = sharedConn()
+    conn.client.shell = (_opts, cb) => cb(new Error('administratively prohibited'))
+    vi.mocked(acquireSessionClient).mockResolvedValueOnce(conn as never)
+    await expect(invokeConnect(makeEvent(), { sessionId: 'saved-1' })).rejects.toThrow(ConnectionError)
+    expect(conn.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('validates the saved session id', async () => {
+    await expect(invokeConnect(makeEvent(), { sessionId: 'other' })).rejects.toThrow('Connection not found')
   })
 })
 

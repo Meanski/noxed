@@ -4,7 +4,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import { useAppStore, Tab, selectSession } from '../../store'
-import { resolveSshCredentials } from '../../lib/sshCredentials'
+import { sshConnectRequest } from '../../lib/sshCredentials'
 import { checkResourceAlerts } from '../../lib/metricsAlerts'
 import SnippetRunner, { Snippet, SnippetScope } from './SnippetRunner'
 import TerminalSearchBar from './TerminalSearchBar'
@@ -514,19 +514,7 @@ export default function TerminalView({ tab }: Props) {
     termRef.current?.write(`${dim}Connecting to ${session.username}@${session.host}…${reset}\r\n`)
 
     try {
-      // Quick-connect sessions may rely on the agent/default keys, so only a
-      // saved password session must have a password.
-      const { password, privateKey } = await resolveSshCredentials(session, { requirePassword: !session.adhoc })
-
-      const streamId = await window.api.ssh.connect({
-        host: session.host,
-        port: session.port,
-        username: session.username,
-        password,
-        privateKey,
-        jumpHostId: session.jumpHostId,
-        agentForward: session.agentForward,
-      })
+      const streamId = await window.api.ssh.connect(await sshConnectRequest(session))
       if (streamIdRef.current) unregisterStream(streamIdRef.current)
       streamIdRef.current = streamId
       attachStream(streamId)

@@ -84,7 +84,7 @@ import type { Session } from '../sessions'
 import { getCredential, isUnlocked } from '../keychain'
 import { isAllowedKeyPath } from '../security'
 import { getStoredSettings } from '../settings'
-import { AuthError, ConnectionError, NotFoundError, ValidationError } from '../errors'
+import { AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError } from '../errors'
 
 function session(overrides: Partial<Session> = {}): Session {
   return {
@@ -178,6 +178,15 @@ describe('connectRawClient', () => {
     }
     await expect(connectRawClient({ host: 'h', port: 22, username: 'u' }))
       .rejects.toThrow(ConnectionError)
+  })
+
+  it('rejects with an AuthRejectedError when the server refuses the login', async () => {
+    fakeSsh.connectImpl = (client) => {
+      const err = Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' })
+      queueMicrotask(() => (client as FakeSshClient).emit('error', err))
+    }
+    await expect(connectRawClient({ host: 'h', port: 22, username: 'u' }))
+      .rejects.toBeInstanceOf(AuthRejectedError)
   })
 
   it('ignores errors after the connection has settled', async () => {
@@ -343,6 +352,25 @@ describe('connectSessionClient', () => {
     await expect(connectSessionClient('loop')).rejects.toThrow(ConnectionError)
     await expect(connectSessionClient('loop')).rejects.toThrow('Jump host chain deeper than 3 hops')
     expect(fakeSsh.clients).toHaveLength(0)
+  })
+
+  it('fails fast on a jump loop through other hosts, before connecting anything', async () => {
+    vi.mocked(getSessionById).mockImplementation((id: string) => session({ id, jumpHostId: id === 'a' ? 'b' : 'a' }))
+    await expect(connectSessionClient('a')).rejects.toThrow('Jump host chain deeper than 3 hops')
+    expect(fakeSsh.clients).toHaveLength(0)
+  })
+
+  it('takes the jump host connection from the given opener and releases it on dispose', async () => {
+    const bastionClient = new Client()
+    const lease = { client: bastionClient, dispose: vi.fn() }
+    const openUpstream = vi.fn(async () => lease)
+    vi.mocked(getSessionById).mockImplementation((id: string) => session({ id, jumpHostId: id === 'leaf' ? 'bastion' : undefined }))
+
+    const managed = await connectSessionClient('leaf', openUpstream)
+    expect(openUpstream).toHaveBeenCalledWith('bastion')
+    expect(lastClient().connectConfig).toMatchObject({ sock: { tunnelTo: 'web.example.com:22' } })
+    managed.dispose()
+    expect(lease.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('disposes the bastion when the jump tunnel cannot be opened', async () => {

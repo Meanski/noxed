@@ -12,6 +12,14 @@ export class AuthError extends Error {
   }
 }
 
+/** The server refused every authentication method offered (as opposed to noxed being locked). */
+export class AuthRejectedError extends AuthError {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AuthRejectedError'
+  }
+}
+
 export class ConnectionError extends Error {
   constructor(message: string) {
     super(message)

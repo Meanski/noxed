@@ -84,26 +84,22 @@ describe('TerminalView', () => {
     vi.clearAllMocks()
   })
 
-  it('connects with the stored password and starts metrics', async () => {
-    const tab = setup(
-      { authType: 'password', agentForward: true },
-      { sessions: { getCredentials: vi.fn().mockResolvedValue({ password: 'hunter2' }) } },
-    )
+  it('names a saved session by id, leaving credentials to main, and starts metrics', async () => {
+    const tab = setup({ authType: 'password', agentForward: true })
     render(<TerminalView tab={tab} />)
 
     await waitFor(() => expect(storeTab().status).toBe('connected'))
-    expect(api.ssh.connect).toHaveBeenCalledWith(expect.objectContaining({
-      host: 'h1.example.com', username: 'root', password: 'hunter2', privateKey: undefined, agentForward: true,
-    }))
+    expect(api.ssh.connect).toHaveBeenCalledWith({ sessionId: 's1' })
+    expect(api.sessions.getCredentials).not.toHaveBeenCalled()
     expect(storeTab().streamId).toBe('stream-1')
 
     // Metrics polling starts shortly after the connection settles
     await waitFor(() => expect(api.ssh.startMetrics).toHaveBeenCalledWith('stream-1'), { timeout: 3000 })
   })
 
-  it('connects with a private key when the session uses key auth', async () => {
+  it('connects a quick-connect session with its own private key', async () => {
     const tab = setup(
-      { authType: 'key', keyPath: '/home/user/.ssh/id_ed25519' },
+      { adhoc: true, authType: 'key', keyPath: '/home/user/.ssh/id_ed25519', agentForward: true },
       { fs: { readFile: vi.fn().mockResolvedValue('PRIVATE KEY MATERIAL') } },
     )
     render(<TerminalView tab={tab} />)
@@ -111,12 +107,12 @@ describe('TerminalView', () => {
     await waitFor(() => expect(storeTab().status).toBe('connected'))
     expect(api.fs.readFile).toHaveBeenCalledWith('/home/user/.ssh/id_ed25519')
     expect(api.ssh.connect).toHaveBeenCalledWith(expect.objectContaining({
-      privateKey: 'PRIVATE KEY MATERIAL', password: undefined,
+      host: 'h1.example.com', username: 'root', privateKey: 'PRIVATE KEY MATERIAL', password: undefined, agentForward: true,
     }))
   })
 
-  it('fails fast when key auth has no key path configured', async () => {
-    const tab = setup({ authType: 'key', keyPath: undefined })
+  it('fails fast when a quick-connect key session has no key path', async () => {
+    const tab = setup({ adhoc: true, authType: 'key', keyPath: undefined })
     render(<TerminalView tab={tab} />)
 
     await waitFor(() => expect(storeTab().status).toBe('error'))
@@ -126,7 +122,7 @@ describe('TerminalView', () => {
 
   it('reports an unreadable key file', async () => {
     const tab = setup(
-      { authType: 'key', keyPath: '/nope/id_rsa' },
+      { adhoc: true, authType: 'key', keyPath: '/nope/id_rsa' },
       { fs: { readFile: vi.fn().mockRejectedValue(new Error('EACCES')) } },
     )
     render(<TerminalView tab={tab} />)
@@ -135,30 +131,19 @@ describe('TerminalView', () => {
     expect(storeTab().errorMessage).toBe('Cannot read private key: /nope/id_rsa')
   })
 
-  it('translates a locked keychain into a friendly message', async () => {
+  it('shows the error main reports for a saved session', async () => {
     const tab = setup(
       { authType: 'password' },
-      { sessions: { getCredentials: vi.fn().mockRejectedValue(new Error('keystore is locked')) } },
+      { ssh: { connect: vi.fn().mockRejectedValue(new Error('No password stored for Server')) } },
     )
     render(<TerminalView tab={tab} />)
 
     await waitFor(() => expect(storeTab().status).toBe('error'))
-    expect(storeTab().errorMessage).toBe('App is locked — unlock noxed to reconnect')
-  })
-
-  it('errors when no password is stored for the session', async () => {
-    const tab = setup(
-      { authType: 'password' },
-      { sessions: { getCredentials: vi.fn().mockResolvedValue({}) } },
-    )
-    render(<TerminalView tab={tab} />)
-
-    await waitFor(() => expect(storeTab().status).toBe('error'))
-    expect(storeTab().errorMessage).toBe('No password found for this session — re-enter credentials in Settings')
+    expect(storeTab().errorMessage).toBe('No password stored for Server')
   })
 
   it('starts a reconnect cooldown after a failure and counts it down', async () => {
-    const tab = setup({ authType: 'key', keyPath: undefined })
+    const tab = setup({ adhoc: true, authType: 'key', keyPath: undefined })
     const { rerender } = render(<TerminalView tab={tab} />)
 
     await waitFor(() => expect(storeTab().status).toBe('error'))
@@ -175,7 +160,7 @@ describe('TerminalView', () => {
   })
 
   it('asks before pasting multiple lines into the SSH shell', async () => {
-    const tab = setup({ authType: 'password' }, { sessions: { getCredentials: vi.fn().mockResolvedValue({ password: 'pw' }) } })
+    const tab = setup({ authType: 'password' })
     render(<TerminalView tab={tab} />)
     await waitFor(() => expect(storeTab().status).toBe('connected'))
     const term = created.terminals.at(-1)!

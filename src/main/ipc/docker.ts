@@ -1,15 +1,17 @@
 import { ipcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import { ClientChannel } from 'ssh2'
 import { randomUUID } from 'node:crypto'
-import { connectSessionClient, execCapture, ManagedSshConnection } from './sshClients'
+import { execCapture, ManagedSshConnection } from './sshClients'
+import { acquireSessionClient, validateSshSessionId } from './sshPool'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 
-// Docker support works over the plain SSH connection — no agent, no exposed
-// daemon socket. Everything is the docker CLI with `--format json` output.
+// Docker support works over the host's shared SSH connection — no agent, no
+// exposed daemon socket. Everything is the docker CLI with `--format json` output.
 
 interface DockerSession {
   conn: ManagedSshConnection
   sender: WebContents
+  onClientClose: () => void
 }
 
 interface LogStream {
@@ -107,6 +109,7 @@ function disposeSession(id: string): void {
   for (const [logId, log] of logStreams) {
     if (log.senderId === entry.sender.id) stopLogStream(logId)
   }
+  entry.conn.client.off('close', entry.onClientClose)
   entry.conn.dispose()
 }
 
@@ -125,12 +128,11 @@ export function disposeDockerSessionsForSender(senderId: number): void {
 
 export function registerDockerHandlers(): void {
   ipcMain.handle('docker:connect', async (event, rawSessionId: unknown) => {
-    if (typeof rawSessionId !== 'string') throw new ValidationError('Invalid connection id')
-    const conn = await connectSessionClient(rawSessionId)
+    const conn = await acquireSessionClient(validateSshSessionId(rawSessionId))
     const id = randomUUID()
-    const entry: DockerSession = { conn, sender: event.sender }
-    sessions.set(id, entry)
-    conn.client.on('close', () => disposeSession(id))
+    const onClientClose = () => disposeSession(id)
+    sessions.set(id, { conn, sender: event.sender, onClientClose })
+    conn.client.on('close', onClientClose)
     return id
   })
 
