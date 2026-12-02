@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
+
+// keytar is a native module that may not be built where tests run; nothing here touches the keychain.
+vi.mock('keytar', () => ({ default: { setPassword: vi.fn(), getPassword: vi.fn(async () => null), deletePassword: vi.fn(async () => true) } }))
 import { EventEmitter } from 'node:events'
 
 const { ipc, fakeSsh } = vi.hoisted(() => ({
