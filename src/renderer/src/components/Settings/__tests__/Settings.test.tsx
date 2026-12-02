@@ -361,7 +361,7 @@ describe('Settings — Security', () => {
     expect(option.disabled).toBe(true)
   })
 
-  it('closes the modal via Cancel, backdrop click and Escape', async () => {
+  it('closes the modal via Cancel, a press on the backdrop and Escape', async () => {
     setup({ authMode: 'none' })
     await openSecurityTab()
 
@@ -373,7 +373,7 @@ describe('Settings — Security', () => {
     expect(screen.queryByText('Choose Lock Method')).toBeNull()
 
     fireEvent.click(screen.getByText('None'))
-    fireEvent.click(modalRoot())
+    fireEvent.mouseDown(modalRoot())
     expect(screen.queryByText('Choose Lock Method')).toBeNull()
 
     fireEvent.click(screen.getByText('None'))

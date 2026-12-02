@@ -35,7 +35,7 @@ interface Props {
   tab: Tab
 }
 
-export default function DockerDashboard({ tab }: Props) {
+export default function DockerDashboard({ tab }: Readonly<Props>) {
   const sessions = useAppStore(s => s.sessions)
   const addNotification = useAppStore(s => s.addNotification)
   const session = sessions.find(s => s.id === tab.sessionId)

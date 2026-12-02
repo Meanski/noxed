@@ -444,7 +444,7 @@ function ValueViewer({ value }: Readonly<{ value: KeyValue }>) {
   if ((value.type === 'list' || value.type === 'set') && Array.isArray(value.value)) {
     return (
       <div className="rounded overflow-hidden" style={{ border: '1px solid var(--nox-border)' }}>
-        {value.value.map((v, i) => (
+        {Array.from(value.value.entries(), ([i, v]) => (
           <div
             key={i}
             className="flex items-center px-4 py-2 font-mono text-[11.5px]"

@@ -8,8 +8,7 @@ import { speaksSsh } from '../lib/sshKeys'
 export const COLORS = ['#3B5CCC', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899', '#EF4444', '#DC382D', '#06B6D4']
 
 // Positions a fixed context menu inside the viewport and closes it on Escape.
-// Shared by every right-click menu (sidebar + dashboard) so behaviour stays consistent.
-export function useMenuBehavior(x: number, y: number, onClose: () => void) {
+function useMenuBehavior(x: number, y: number, onClose: () => void) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
 
@@ -34,6 +33,38 @@ export function useMenuBehavior(x: number, y: number, onClose: () => void) {
   }, [onClose])
 
   return { menuRef, pos }
+}
+
+const MENU_SURFACE: React.CSSProperties = {
+  background: 'var(--nox-surface)',
+  border: '1px solid var(--nox-border)',
+  boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
+}
+
+interface ContextMenuShellProps {
+  x: number
+  y: number
+  onClose: () => void
+  minWidth: number
+  children: React.ReactNode
+}
+
+// The floating panel of every right-click menu (sidebar + dashboard), so they
+// stay consistent. A press inside stops here: the views that open a menu close
+// it on any press that reaches them.
+export function ContextMenuShell({ x, y, onClose, minWidth, children }: Readonly<ContextMenuShellProps>) {
+  const { menuRef, pos } = useMenuBehavior(x, y, onClose)
+  return (
+    <div
+      ref={menuRef}
+      role="none"
+      className="fixed z-[100] rounded-lg py-1.5"
+      style={{ left: pos.x, top: pos.y, minWidth, ...MENU_SURFACE }}
+      onMouseDown={e => e.stopPropagation()}
+    >
+      {children}
+    </div>
+  )
 }
 
 export function MenuItem({ icon, label, onClick, danger, hasSubmenu }: Readonly<{
@@ -72,21 +103,8 @@ export function ServerContextMenu({ x, y, session, allGroups, onEdit, onRename, 
   const setCopyKeySessionId = useAppStore(s => s.setCopyKeySessionId)
   const [newProjectName, setNewProjectName] = useState('')
   const [creatingNew, setCreatingNew] = useState(false)
-  const { menuRef, pos } = useMenuBehavior(x, y, onClose)
-
   return (
-    <div
-      ref={menuRef}
-      className="fixed z-[100] rounded-lg py-1.5 min-w-[180px]"
-      style={{
-        left: pos.x,
-        top: pos.y,
-        background: 'var(--nox-surface)',
-        border: '1px solid var(--nox-border)',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
-      }}
-      onMouseDown={e => e.stopPropagation()}
-    >
+    <ContextMenuShell x={x} y={y} onClose={onClose} minWidth={180}>
       <div className="px-3 pb-1.5 mb-1" style={{ borderBottom: '1px solid var(--nox-border)' }}>
         <span className="font-['Plus_Jakarta_Sans'] font-semibold text-[12px] truncate block" style={{ color: 'var(--nox-text)' }}>
           {session.label || session.host}
@@ -127,8 +145,9 @@ export function ServerContextMenu({ x, y, session, allGroups, onEdit, onRename, 
         />
         {showMoveMenu && (
           <div
+            role="none"
             className="absolute left-full top-0 ml-1 rounded-lg py-1.5 min-w-[160px] z-10"
-            style={{ background: 'var(--nox-surface)', border: '1px solid var(--nox-border)', boxShadow: '0 8px 24px rgba(0,0,0,0.15)' }}
+            style={MENU_SURFACE}
             onMouseDown={e => e.stopPropagation()}
           >
             {allGroups.filter(g => g !== session.group).map(g => (
@@ -196,6 +215,6 @@ export function ServerContextMenu({ x, y, session, allGroups, onEdit, onRename, 
       </div>
 
       <MenuItem icon={<Trash2 className="w-3.5 h-3.5" />} label="Delete" onClick={onDelete} danger />
-    </div>
+    </ContextMenuShell>
   )
 }

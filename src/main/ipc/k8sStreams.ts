@@ -1,15 +1,32 @@
 import { ipcMain } from 'electron'
 import type { IpcMainInvokeEvent, IpcMainEvent } from 'electron'
 import * as k8s from '@kubernetes/client-node'
-import { PassThrough } from 'node:stream'
+import { PassThrough, type Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
 import { validateK8sName, validatePort } from './security'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
-import { loadKubeConfig, makeClient, validateOptionalKubeconfig, validateNamespace, validateResourceName } from './k8sConfig'
-import { logSessions, execSessions, pfSessions, makeId, safeLog, disposeLogSession, disposeExecSession, disposePfSession, startPodForward } from './k8sSessions'
+import { handleK8s, loadKubeConfig, makeClient, validateOptionalKubeconfig, validateNamespace, validateResourceName } from './k8sConfig'
+import { logSessions, execSessions, pfSessions, makeId, safeLog, trackLogSession, trackExecSession, disposeLogSession, disposeExecSession, disposePfSession, startPodForward } from './k8sSessions'
 import type { ExecSession } from './k8sSessions'
 
+const LOG_READ_TIMEOUT_MS = 60_000
+
+/**
+ * The stream to hand k8s.Log. The client pipes the response body into it but
+ * leaves the body's own 'error' without a listener, so a dropped connection
+ * or an abort would be an uncaught exception in the main process and the
+ * stream would never end. This passes the failure on to the stream instead.
+ */
+function logBodyStream(): PassThrough {
+  const stream = new PassThrough()
+  stream.once('pipe', (body: Readable) => {
+    body.once('error', (err) => stream.destroy(err))
+  })
+  return stream
+}
+
 export function registerK8sStreamHandlers(): void {
-  ipcMain.handle('k8s:logsGet', async (_e, context: unknown, namespace: unknown, pod: unknown, container: unknown, tailLines: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:logsGet', async (_e, context: unknown, namespace: unknown, pod: unknown, container: unknown, tailLines: unknown, kubeconfigPath?: unknown) => {
     const safePath = validateOptionalKubeconfig(kubeconfigPath)
     const safeNs = validateNamespace(namespace)
     const safePod = validateResourceName(pod)
@@ -19,20 +36,21 @@ export function registerK8sStreamHandlers(): void {
     const ctx = validateK8sName(context, 'context')
     if (!kc.getContexts().some((c) => c.name === ctx)) throw new ValidationError(`Unknown kube context: ${ctx}`)
     kc.setCurrentContext(ctx)
-    const log = new k8s.Log(kc)
-    return new Promise<string>((resolve, reject) => {
-      const chunks: string[] = []
-      const stream = new PassThrough()
-      stream.on('data', (chunk: Buffer) => chunks.push(chunk.toString()))
-      stream.on('end', () => resolve(chunks.join('')))
-      log.log(safeNs, safePod, safeContainer, stream, (err) => {
-        if (err) reject(new ConnectionError(toMessage(err)))
-        else stream.end()
-      }, { follow: false, tailLines: tail }).catch((err) => reject(new ConnectionError(toMessage(err))))
-    })
+    const chunks: string[] = []
+    const stream = logBodyStream()
+    stream.on('data', (chunk: Buffer) => chunks.push(chunk.toString()))
+    const controller = await new k8s.Log(kc).log(safeNs, safePod, safeContainer, stream, { follow: false, tailLines: tail })
+    try {
+      // The timeout covers a connection that stalls without failing.
+      await finished(stream, { signal: AbortSignal.timeout(LOG_READ_TIMEOUT_MS) })
+    } catch (err) {
+      controller.abort()
+      throw new ConnectionError(`Could not read pod logs: ${toMessage(err)}`, { cause: err })
+    }
+    return chunks.join('')
   })
 
-  ipcMain.handle('k8s:logsStream', async (event: IpcMainInvokeEvent, context: unknown, namespace: unknown, pod: unknown, container: unknown, tailLines: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:logsStream', async (event: IpcMainInvokeEvent, context: unknown, namespace: unknown, pod: unknown, container: unknown, tailLines: unknown, kubeconfigPath?: unknown) => {
     const safePath = validateOptionalKubeconfig(kubeconfigPath)
     const safeNs = validateNamespace(namespace)
     const safePod = validateResourceName(pod)
@@ -43,8 +61,7 @@ export function registerK8sStreamHandlers(): void {
     const ctx = validateK8sName(context, 'context')
     if (!kc.getContexts().some((c) => c.name === ctx)) throw new ValidationError(`Unknown kube context: ${ctx}`)
     kc.setCurrentContext(ctx)
-    const log = new k8s.Log(kc)
-    const stream = new PassThrough()
+    const stream = logBodyStream()
     const senderId = event.sender.id
 
     stream.on('data', (chunk: Buffer) => {
@@ -53,14 +70,19 @@ export function registerK8sStreamHandlers(): void {
       }
     })
 
-    const req = await log.log(safeNs, safePod, safeContainer, stream, (err) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('k8s:logEnd', sessionId, err ? toMessage(err) : null)
-      }
-      logSessions.delete(sessionId)
-    }, { follow: true, tailLines: tail })
-
-    logSessions.set(sessionId, { req, senderId })
+    const controller = await new k8s.Log(kc).log(safeNs, safePod, safeContainer, stream, { follow: true, tailLines: tail })
+    trackLogSession(sessionId, { controller, senderId })
+    // No idle timeout here: a healthy pod can be quiet for as long as it likes.
+    finished(stream)
+      .then(() => null, (err: unknown) => toMessage(err))
+      .then((failure) => {
+        // Already gone means it was stopped from this side (the abort is what
+        // failed the stream), and the renderer isn't waiting to hear about it.
+        if (!logSessions.delete(sessionId)) return
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('k8s:logEnd', sessionId, failure)
+        }
+      })
     return sessionId
   })
 
@@ -109,7 +131,7 @@ export function registerK8sStreamHandlers(): void {
       }
     )
 
-    execSessions.set(sessionId, { stdin, ws: ws as ExecSession['ws'], senderId })
+    trackExecSession(sessionId, { stdin, ws: ws as ExecSession['ws'], senderId })
     return sessionId
   })
 
@@ -165,17 +187,17 @@ export function registerK8sStreamHandlers(): void {
 
   // Forwards a service port by resolving its endpoints to a ready backing pod —
   // the PortForward API itself can only target pods.
-  ipcMain.handle('k8s:servicePortForwardStart', async (event: IpcMainInvokeEvent, context: unknown, namespace: unknown, serviceName: unknown, servicePort: unknown, localPort: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:servicePortForwardStart', async (event: IpcMainInvokeEvent, context: unknown, namespace: unknown, serviceName: unknown, servicePort: unknown, localPort: unknown, kubeconfigPath?: unknown) => {
     const safeNs = validateNamespace(namespace)
     const safeSvc = validateResourceName(serviceName)
     const safePort = validatePort(servicePort, 'service port')
     const { core, kc } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
 
-    const svc = (await core.readNamespacedService(safeSvc, safeNs)).body
+    const svc = await core.readNamespacedService({ name: safeSvc, namespace: safeNs })
     const portSpec = svc.spec?.ports?.find(p => p.port === safePort) ?? svc.spec?.ports?.[0]
     if (!portSpec) throw new NotFoundError(`Port ${safePort} on service ${safeSvc}`)
 
-    const eps = (await core.readNamespacedEndpoints(safeSvc, safeNs)).body
+    const eps = await core.readNamespacedEndpoints({ name: safeSvc, namespace: safeNs })
     for (const subset of eps.subsets ?? []) {
       const epPort = subset.ports?.length === 1
         ? subset.ports[0]

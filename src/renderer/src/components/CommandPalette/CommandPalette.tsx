@@ -5,12 +5,13 @@ import { looksLikeHost } from '../../lib/quickConnect'
 import { IconSearch, IconX, IconTerminal, IconArrowUp, IconArrowDown, IconCorner, IconPlus } from '../Icons'
 import type { SessionItem, CommandItem, PaletteItem } from './paletteItems'
 import { SectionLabel, SessionRow, CommandRow, HintKey } from './PaletteRows'
+import Backdrop from '../Backdrop'
 
 interface Props {
   onClose: () => void
 }
 
-export default function CommandPalette({ onClose }: Props) {
+export default function CommandPalette({ onClose }: Readonly<Props>) {
   const [query, setQuery] = useState('')
   const [selectedIdx, setSelectedIdx] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -195,10 +196,10 @@ export default function CommandPalette({ onClose }: Props) {
   const showSectionLabels = !query.trim()
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-start justify-center pt-[16vh] bg-black/50 backdrop-blur-sm animate-fade-in"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
-      onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}
+      onDismiss={onClose}
+      dismissOnEscape
     >
       <div className="w-[620px] bg-surface/95 backdrop-blur-xl border border-border-strong rounded-2xl shadow-palette overflow-hidden animate-modal-in">
         {/* Search input */}
@@ -326,6 +327,6 @@ export default function CommandPalette({ onClose }: Props) {
           <HintKey text="esc" label="close" />
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }

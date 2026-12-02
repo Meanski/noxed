@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { ChevronRight, Plus, GripVertical } from 'lucide-react'
 import { useAppStore, groupColor } from '../../store'
 import type { Session } from '../../store'
-import { MenuItem, useMenuBehavior, COLORS } from '../ServerContextMenu'
+import { ContextMenuShell, MenuItem, COLORS } from '../ServerContextMenu'
 import { applySavedOrder } from '../../lib/sessionOrder'
 import ConnectionTypeIcon from './ConnectionTypeIcon'
 
@@ -159,6 +159,7 @@ export default function ProjectView({ sessions, onConnect, onContextMenu, onMove
               {/* Drag handle for group reorder */}
               <span
                 draggable
+                role="none"
                 className="opacity-0 group-hover:opacity-60 flex-shrink-0 cursor-grab active:cursor-grabbing"
                 style={{ color: 'var(--nox-text-3)' }}
                 onDragStart={e => { e.stopPropagation(); dragGroupSrc.current = group }}
@@ -251,26 +252,13 @@ function GroupContextMenu({ x, y, group, current, onNewConnection, onPick, onClo
   onPick: (color: string | null) => void
   onClose: () => void
 }>) {
-  const { menuRef, pos } = useMenuBehavior(x, y, onClose)
-
   useEffect(() => {
     window.addEventListener('mousedown', onClose)
     return () => window.removeEventListener('mousedown', onClose)
   }, [onClose])
 
   return (
-    <div
-      ref={menuRef}
-      className="fixed z-[100] rounded-lg py-1.5 min-w-[192px]"
-      style={{
-        left: pos.x,
-        top: pos.y,
-        background: 'var(--nox-surface)',
-        border: '1px solid var(--nox-border)',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
-      }}
-      onMouseDown={e => e.stopPropagation()}
-    >
+    <ContextMenuShell x={x} y={y} onClose={onClose} minWidth={192}>
       <div className="px-3 pb-1.5 mb-1" style={{ borderBottom: '1px solid var(--nox-border)' }}>
         <span className="font-['Plus_Jakarta_Sans'] font-semibold text-[12px] truncate block" style={{ color: 'var(--nox-text)' }}>
           {group}
@@ -313,6 +301,6 @@ function GroupContextMenu({ x, y, group, current, onNewConnection, onPick, onClo
           Reset to automatic
         </button>
       </div>
-    </div>
+    </ContextMenuShell>
   )
 }

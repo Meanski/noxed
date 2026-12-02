@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         # macos-15, not macos-latest: on the macos-26 image electron-builder 24's
-        # temporary signing keychain can't be unlocked (set-key-partition-list →
-        # "passphrase you entered is not correct"), which broke v0.2.0.
+        # temporary signing keychain couldn't be unlocked (set-key-partition-list →
+        # "passphrase you entered is not correct"), which broke v0.2.0. Not
+        # tried again since the move to electron-builder 26.
         os: [macos-15, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
 

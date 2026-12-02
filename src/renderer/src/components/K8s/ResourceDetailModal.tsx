@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { X, Copy, Check, RefreshCw } from 'lucide-react'
+import Backdrop from '../Backdrop'
 
 interface Props {
   context: string
@@ -97,10 +98,10 @@ export default function ResourceDetailModal({ context, namespace, kind, name, ku
   }
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+      onDismiss={onClose}
     >
       <div
         className="w-[860px] max-w-[95vw] h-[80vh] flex flex-col rounded-xl overflow-hidden shadow-2xl"
@@ -166,7 +167,7 @@ export default function ResourceDetailModal({ context, namespace, kind, name, ku
           )}
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }
 

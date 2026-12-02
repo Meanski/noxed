@@ -335,7 +335,7 @@ export const useAppStore = create<AppState>((set) => ({
   splitTab: (parentTabId, session) =>
     set((s) => {
       const parent = s.tabs.find((t) => t.id === parentTabId)
-      if (!parent || parent.view !== 'terminal' || parent.paneOf) return {}
+      if (parent?.view !== 'terminal' || parent.paneOf) return {}
       const paneCount = s.tabs.filter((t) => t.paneOf === parentTabId).length
       if (paneCount >= 3) return {}
       const pane: Tab = {

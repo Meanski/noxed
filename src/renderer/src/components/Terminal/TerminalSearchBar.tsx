@@ -63,6 +63,7 @@ export default function TerminalSearchBar({ addon, onClose }: Readonly<Props>) {
 
   return (
     <div
+      role="none"
       className="absolute top-2 right-3 z-40 flex items-center gap-1 rounded-lg px-2 py-1.5 shadow-xl"
       style={{ background: 'var(--nox-surface)', border: '1px solid var(--nox-border)' }}
       onMouseDown={e => e.stopPropagation()}

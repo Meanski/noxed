@@ -42,6 +42,12 @@ function StatusDot({ connecting, connected }: Readonly<{ connecting: boolean; co
 }
 
 // Single bar above the terminal: identity, live metrics, and panel toggles.
+function recordingTitle(recording: boolean, recordingPath: string | null): string {
+  if (!recording) return "Record this session's output to a log file"
+  const destination = recordingPath ? ` to ${recordingPath}` : ''
+  return `Recording output${destination}. Click to stop`
+}
+
 export default function HostHeader({ session, status, elapsed, metrics, cpuHistory, filesOpen, snippetsOpen, broadcastEnabled, recording, recordingPath, onToggleRecording, onToggleFiles, onToggleSnippets, onToggleBroadcast, onSplitPick, onClosePane }: Readonly<Props>) {
   const connected = status === 'connected'
   const connecting = status === 'connecting'
@@ -94,7 +100,7 @@ export default function HostHeader({ session, status, elapsed, metrics, cpuHisto
         <HeaderToggle
           on={recording}
           onClick={onToggleRecording}
-          title={recording ? `Recording output${recordingPath ? ` to ${recordingPath}` : ''}. Click to stop` : 'Record this session\'s output to a log file'}
+          title={recordingTitle(recording, recordingPath)}
           activeColor="var(--nox-danger-text)"
           activeBackground="rgba(248,113,113,0.12)"
           activeBorder="rgba(248,113,113,0.3)"
@@ -208,7 +214,7 @@ function SplitMenu({ currentSession, onPick }: Readonly<{ currentSession: Sessio
   }, [open])
 
   return (
-    <div className="relative" onMouseDown={e => e.stopPropagation()}>
+    <div role="none" className="relative" onMouseDown={e => e.stopPropagation()}>
       <HeaderToggle
         on={open}
         onClick={() => setOpen(o => !o)}

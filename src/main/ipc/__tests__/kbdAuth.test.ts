@@ -93,7 +93,7 @@ describe('sanitizeServerText', () => {
   })
 
   it('removes bidi overrides that could disguise a prompt', () => {
-    expect(sanitizeServerText('pass‮word', 50)).toBe('pass word')
+    expect(sanitizeServerText('pass\u202eword', 50)).toBe('pass word')
     expect(sanitizeServerText('x⁦y⁩', 50)).toBe('x y')
   })
 
@@ -287,8 +287,8 @@ describe('answerPromptsWith', () => {
     await flush()
     const shown = lastShown()
     expect(shown.name).toBe('n ame')
-    expect(shown.instructions.length).toBe(MAX_KBD_INSTRUCTIONS_LENGTH)
-    expect(shown.prompts[0].prompt.length).toBe(MAX_KBD_PROMPT_LENGTH)
+    expect(shown.instructions).toHaveLength(MAX_KBD_INSTRUCTIONS_LENGTH)
+    expect(shown.prompts[0].prompt).toHaveLength(MAX_KBD_PROMPT_LENGTH)
     // Only a literal true shows the answer as typed.
     expect(shown.prompts[0].echo).toBe(false)
     await respond(null)

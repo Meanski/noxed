@@ -13,7 +13,7 @@ export function useElementSize(ref: RefObject<HTMLElement | null>): ElementSize 
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver((entries) => {
-      const rect = entries[entries.length - 1]?.contentRect
+      const rect = entries.at(-1)?.contentRect
       if (!rect) return
       setSize((prev) =>
         prev.width === rect.width && prev.height === rect.height ? prev : { width: rect.width, height: rect.height },

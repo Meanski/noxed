@@ -42,22 +42,29 @@ export function isLoopbackAddress(address: string | undefined): boolean {
  */
 export class ChannelSocket extends Duplex {
   connecting = true
-  readonly ready: Promise<void>
+  /** Settles when the channel has opened or failed to. */
+  ready!: Promise<void>
   private channel: ClientChannel | null = null
   private whenOpen: (() => void) | null = null
 
-  constructor(open: () => Promise<ClientChannel>) {
+  private constructor() {
     super({ allowHalfOpen: false })
-    this.ready = open().then(
-      (channel) => this.attach(channel),
+  }
+
+  /** The socket is returned at once (drivers need it synchronously); the channel opens behind it. */
+  static open(open: () => Promise<ClientChannel>): ChannelSocket {
+    const socket = new ChannelSocket()
+    socket.ready = open().then(
+      (channel) => socket.attach(channel),
       (err: unknown) => {
-        this.destroy(err instanceof Error ? err : new SshHopError(toMessage(err)))
+        socket.destroy(err instanceof Error ? err : new SshHopError(toMessage(err)))
         throw err
       },
     )
     // The failure reaches the driver as an 'error' event; `ready` is only
     // awaited by callers that hand the socket over once it's open.
-    this.ready.catch(() => undefined)
+    socket.ready.catch(() => undefined)
+    return socket
   }
 
   private attach(channel: ClientChannel): void {
@@ -145,7 +152,7 @@ export class SshHop {
 
   /** A stream to the destination, for drivers that accept one (pg, mysql2, ioredis). */
   socket(): ChannelSocket {
-    return new ChannelSocket(() => this.openChannel())
+    return ChannelSocket.open(() => this.openChannel())
   }
 
   /**
@@ -174,7 +181,7 @@ export class SshHop {
     liveHops.delete(this)
     this.server?.close()
     for (const socket of this.localSockets) socket.destroy()
-    for (const release of [...this.channels.values()]) release(true)
+    for (const release of this.channels.values()) release(true)
   }
 
   private hopError(message: string, cause?: unknown): SshHopError {
@@ -246,7 +253,7 @@ export function openSshHop(sshHostId: string | undefined, destHost: string, dest
 
 /** Closes every hop still open (app quit). */
 export function disposeAllSshHops(): void {
-  for (const hop of [...liveHops]) {
+  for (const hop of liveHops) {
     try {
       hop.close()
     } catch (err) {

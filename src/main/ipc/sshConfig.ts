@@ -31,12 +31,25 @@ function unquote(value: string): string {
 // Splits a config line into its keyword and argument. ssh_config accepts both
 // "Key Value" and "Key=Value" forms.
 function splitDirective(line: string): { key: string; value: string } | null {
-  const match = /^([^\s=]+)(?:\s*=\s*|\s+)(.+)$/.exec(line)
-  if (!match) return null
-  return { key: match[1].toLowerCase(), value: match[2].trim() }
+  const keyEnd = line.search(/[\s=]/)
+  if (keyEnd <= 0) return null
+  const afterKey = line.slice(keyEnd).trimStart()
+  const value = (afterKey.startsWith('=') ? afterKey.slice(1) : afterKey).trim()
+  if (!value) return null
+  return { key: line.slice(0, keyEnd).toLowerCase(), value }
 }
 
-function finalizeBlock(block: HostBlock, out: SshConfigHost[]): void {
+function* directives(content: string): Generator<{ key: string; value: string }> {
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) continue
+    const directive = splitDirective(line)
+    if (directive) yield directive
+  }
+}
+
+function finalizeBlock(block: HostBlock | null, out: SshConfigHost[]): void {
+  if (!block) return
   for (const alias of block.aliases) {
     out.push({
       alias,
@@ -94,32 +107,21 @@ export function parseSshConfig(content: string): SshConfigHost[] {
   let block: HostBlock | null = null
   let inMatchBlock = false
 
-  for (const rawLine of content.split('\n')) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-
-    const directive = splitDirective(line)
-    if (!directive) continue
-    const { key, value } = directive
-
+  for (const { key, value } of directives(content)) {
     if (key === 'host') {
-      if (block) finalizeBlock(block, hosts)
+      finalizeBlock(block, hosts)
       inMatchBlock = false
       block = { aliases: parseHostAliases(value) }
-      continue
-    }
-
-    if (key === 'match') {
-      if (block) finalizeBlock(block, hosts)
+    } else if (key === 'match') {
+      finalizeBlock(block, hosts)
       block = null
       inMatchBlock = true
-      continue
+    } else if (!inMatchBlock && block) {
+      applyDirective(block, key, value)
     }
-
-    if (!inMatchBlock && block) applyDirective(block, key, value)
   }
 
-  if (block) finalizeBlock(block, hosts)
+  finalizeBlock(block, hosts)
   return hosts
 }
 

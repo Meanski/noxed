@@ -170,6 +170,16 @@ function appendCapped(out: Omit<ExecResult, 'code'>, key: 'stdout' | 'stderr', m
   }
 }
 
+/** Starts a command on a connected client and resolves with its channel. */
+export function execStream(client: Client, command: string): Promise<ClientChannel> {
+  return new Promise((resolve, reject) => {
+    client.exec(command, (err, stream) => {
+      if (err) reject(new ConnectionError(toMessage(err), { cause: err }))
+      else resolve(stream)
+    })
+  })
+}
+
 /**
  * Runs one command on a connected client and collects its output, keeping at
  * most `maxBytes` of each stream and giving up after `timeoutMs`.

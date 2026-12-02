@@ -59,9 +59,10 @@ win:
   # build/sign-windows.js, which electron-builder calls for every file it signs
   # (noxed.exe, bundled .exe helpers, the uninstaller and the installer) before
   # it writes latest.yml. Local builds stay unsigned. ssign signs SHA-256 only.
-  sign: ./build/sign-windows.js
-  signingHashAlgorithms:
-    - sha256
+  signtoolOptions:
+    sign: ./build/sign-windows.js
+    signingHashAlgorithms:
+      - sha256
   # Self-contained RDP sidecar built from native/rdp-spike/CMakeLists.txt with
   # vcpkg's x64-windows-static FreeRDP; checked by scripts/verify-sidecar.js.
   extraResources:

@@ -6,7 +6,7 @@ import { validatePort } from './security'
 import { ConnectionError, toMessage } from './errors'
 
 export interface OwnedSession { senderId: number }
-export interface LogSession extends OwnedSession { req: { abort?: () => void } | undefined }
+export interface LogSession extends OwnedSession { controller: AbortController }
 export interface ExecSession extends OwnedSession {
   stdin: PassThrough
   ws: { close?: () => void; send?: (data: Buffer) => void } | undefined
@@ -31,12 +31,22 @@ export function safeLog(message: string, err: unknown): void {
   console.error(`[k8s] ${message}: ${toMessage(err)}`)
 }
 
+// Sessions are only ever added through these, so the maps are written and
+// read by the module that owns their cleanup.
+export function trackLogSession(id: string, session: LogSession): void {
+  logSessions.set(id, session)
+}
+
+export function trackExecSession(id: string, session: ExecSession): void {
+  execSessions.set(id, session)
+}
+
 export function disposeLogSession(id: string): void {
   const s = logSessions.get(id)
   if (!s) return
   logSessions.delete(id)
   try {
-    s.req?.abort?.()
+    s.controller.abort()
   } catch (err) {
     safeLog(`abort log stream ${id}`, err)
   }

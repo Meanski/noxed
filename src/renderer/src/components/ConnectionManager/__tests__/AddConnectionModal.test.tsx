@@ -67,7 +67,7 @@ describe('AddConnectionModal — SSH', () => {
     fireEvent.click(saveButton())
     expect(await screen.findByText('Host is required')).toBeTruthy()
 
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: '10.0.0.1' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: '10.0.0.1' } })
     fireEvent.change(screen.getByPlaceholderText('22'), { target: { value: '99999' } })
     fireEvent.click(saveButton())
     expect(await screen.findByText('Port must be between 1 and 65535')).toBeTruthy()
@@ -90,7 +90,7 @@ describe('AddConnectionModal — SSH', () => {
   it('saves an SSH agent connection without a password', async () => {
     renderModal()
     goToConfig('SSH Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: '10.0.0.7' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: '10.0.0.7' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'deploy' } })
     fireEvent.click(screen.getByText('SSH Agent'))
     expect(screen.queryByPlaceholderText('Enter password')).toBeNull()
@@ -109,7 +109,7 @@ describe('AddConnectionModal — SSH', () => {
     goToConfig('SSH Server')
 
     fireEvent.change(screen.getByPlaceholderText('e.g. web-server-01'), { target: { value: 'web-01' } })
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: '10.0.0.5' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: '10.0.0.5' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'deploy' } })
     fireEvent.change(screen.getByPlaceholderText('Enter password'), { target: { value: 'secret' } })
     fireEvent.change(screen.getByPlaceholderText('production, web'), { target: { value: 'production, web, ' } })
@@ -145,7 +145,7 @@ describe('AddConnectionModal — SSH', () => {
     renderModal()
     goToConfig('SSH Server')
 
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'srv' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
     fireEvent.click(screen.getByText('Private Key'))
     fireEvent.change(screen.getByPlaceholderText('~/.ssh/id_ed25519'), { target: { value: '~/.ssh/key' } })
@@ -165,7 +165,7 @@ describe('AddConnectionModal — SSH', () => {
     api.sessions.create.mockRejectedValue(new Error('keychain locked'))
     renderModal()
     goToConfig('SSH Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'srv' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
     fireEvent.click(saveButton())
     expect(await screen.findByText('keychain locked')).toBeTruthy()
@@ -189,7 +189,7 @@ describe('AddConnectionModal — SSH', () => {
   it('toggles polling and connect-on-start via the toggle buttons', async () => {
     renderModal()
     goToConfig('SSH Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'srv' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
 
     const toggleFor = (label: string) =>
@@ -216,7 +216,7 @@ describe('AddConnectionModal — SSH', () => {
   it('saves the session-recording choice, leaving it unset to follow Settings', async () => {
     renderModal()
     goToConfig('SSH Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'srv' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
     const select = screen.getByLabelText(/Record Session Output/) as HTMLSelectElement
     expect(select.value).toBe('default')
@@ -228,7 +228,7 @@ describe('AddConnectionModal — SSH', () => {
   it('runs Test Connection through ssh connect/disconnect and reports success', async () => {
     renderModal()
     goToConfig('SSH Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'srv' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
     fireEvent.change(screen.getByPlaceholderText('Enter password'), { target: { value: 'pw' } })
 
@@ -244,7 +244,7 @@ describe('AddConnectionModal — SSH', () => {
     api.fs.readFile.mockRejectedValue(new Error('ENOENT'))
     renderModal()
     goToConfig('SSH Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'srv' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
     fireEvent.click(screen.getByText('Private Key'))
     fireEvent.change(screen.getByPlaceholderText('~/.ssh/id_ed25519'), { target: { value: '/nope/key' } })
@@ -268,7 +268,7 @@ describe('AddConnectionModal — SFTP', () => {
   it('tests connectivity through the sftp bridge', async () => {
     renderModal()
     goToConfig('SFTP Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'files.example.com' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'files.example.com' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'ftp' } })
     fireEvent.click(screen.getByText('Test Connection'))
     expect(await screen.findByText('Connection successful!')).toBeTruthy()
@@ -281,7 +281,7 @@ describe('AddConnectionModal — Database', () => {
   it('validates database-specific fields', async () => {
     renderModal()
     goToConfig('Database')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'db-host' } })
+    fireEvent.change(screen.getByPlaceholderText('db.example.com'), { target: { value: 'db-host' } })
     fireEvent.click(saveButton())
     expect(await screen.findByText('Username is required')).toBeTruthy()
 
@@ -298,7 +298,7 @@ describe('AddConnectionModal — Database', () => {
 
     fireEvent.change(screen.getByDisplayValue('PostgreSQL'), { target: { value: 'mysql' } })
     fireEvent.change(screen.getByDisplayValue('Disable'), { target: { value: 'require' } })
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'db-host' } })
+    fireEvent.change(screen.getByPlaceholderText('db.example.com'), { target: { value: 'db-host' } })
     fireEvent.change(screen.getByPlaceholderText('mydb'), { target: { value: 'appdb' } })
     fireEvent.change(screen.getByPlaceholderText('postgres'), { target: { value: 'app' } })
     fireEvent.change(screen.getByPlaceholderText('Enter password'), { target: { value: 'dbpw' } })
@@ -318,7 +318,7 @@ describe('AddConnectionModal — Database', () => {
   it('tests connectivity through the database bridge', async () => {
     renderModal()
     goToConfig('Database')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'db-host' } })
+    fireEvent.change(screen.getByPlaceholderText('db.example.com'), { target: { value: 'db-host' } })
     fireEvent.change(screen.getByPlaceholderText('mydb'), { target: { value: 'appdb' } })
     fireEvent.change(screen.getByPlaceholderText('postgres'), { target: { value: 'app' } })
     fireEvent.click(screen.getByText('Test Connection'))
@@ -348,7 +348,7 @@ describe('AddConnectionModal — more database engines', () => {
     goToConfig('Database')
     fireEvent.change(screen.getByDisplayValue('PostgreSQL'), { target: { value: 'mongodb' } })
     expect((screen.getByPlaceholderText('22') as HTMLInputElement).value).toBe('27017')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'cluster0.example.net' } })
+    fireEvent.change(screen.getByPlaceholderText('db.example.com'), { target: { value: 'cluster0.example.net' } })
     fireEvent.click(screen.getByLabelText(/DNS seed list/))
     fireEvent.change(screen.getByPlaceholderText('admin'), { target: { value: 'admin' } })
     fireEvent.change(screen.getByDisplayValue('Off'), { target: { value: 'require' } })
@@ -400,7 +400,7 @@ describe('AddConnectionModal — Redis', () => {
   it('rejects an out-of-range db index and saves a valid one', async () => {
     renderModal()
     goToConfig('Redis')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'cache' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'cache' } })
     fireEvent.change(screen.getByPlaceholderText('0'), { target: { value: '42' } })
     fireEvent.click(saveButton())
     expect(await screen.findByText('DB index must be 0–15')).toBeTruthy()
@@ -417,7 +417,7 @@ describe('AddConnectionModal — Redis', () => {
     api.redis.connect.mockRejectedValue(new Error("Error invoking remote method 'redis:connect': Error: NOAUTH"))
     renderModal()
     goToConfig('Redis')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'cache' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'cache' } })
     fireEvent.click(screen.getByText('Test Connection'))
     expect(await screen.findByText('NOAUTH')).toBeTruthy()
     expect(api.redis.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'cache', port: 6379, db: 0 }))
@@ -431,7 +431,7 @@ describe('AddConnectionModal — RDP', () => {
     expect(screen.queryByText('Test Connection')).toBeNull()
     expect((screen.getByPlaceholderText('22') as HTMLInputElement).value).toBe('3389')
 
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'win-box' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'win-box' } })
     fireEvent.click(saveButton())
     expect(await screen.findByText('Username is required')).toBeTruthy()
 
@@ -564,7 +564,7 @@ describe('AddConnectionModal — editing', () => {
     renderModal()
     expect(screen.getByText('Edit Connection')).toBeTruthy()
     expect((screen.getByPlaceholderText('e.g. web-server-01') as HTMLInputElement).value).toBe('Old Server')
-    expect((screen.getByPlaceholderText('192.168.1.10') as HTMLInputElement).value).toBe('old.example.com')
+    expect((screen.getByPlaceholderText('server.example.com') as HTMLInputElement).value).toBe('old.example.com')
     expect(screen.getByPlaceholderText(/leave blank to keep/)).toBeTruthy()
     expect(screen.getByText('Save Changes')).toBeTruthy()
   })
@@ -606,7 +606,7 @@ describe('AddConnectionModal — color picker', () => {
   it('marks the picked color as selected in the save payload', async () => {
     renderModal()
     goToConfig('SSH Server')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'srv' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'srv' } })
     fireEvent.change(screen.getByPlaceholderText('root'), { target: { value: 'root' } })
 
     const colorField = screen.getByText('Color').parentElement!
@@ -633,7 +633,7 @@ describe('AddConnectionModal — connect through SSH host', () => {
   it('tests and saves a database reached through a saved SSH connection', async () => {
     renderModal()
     goToConfig('Database')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'localhost' } })
+    fireEvent.change(screen.getByPlaceholderText('db.example.com'), { target: { value: 'localhost' } })
     fireEvent.change(screen.getByPlaceholderText('mydb'), { target: { value: 'appdb' } })
     fireEvent.change(screen.getByPlaceholderText('postgres'), { target: { value: 'app' } })
     expect(screen.queryByText(/resolved on the SSH server/)).toBeNull()
@@ -654,7 +654,7 @@ describe('AddConnectionModal — connect through SSH host', () => {
     const { unmount } = renderModal()
     goToConfig('Database')
     fireEvent.change(screen.getByDisplayValue('PostgreSQL'), { target: { value: 'mongodb' } })
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.30'), { target: { value: 'localhost' } })
+    fireEvent.change(screen.getByPlaceholderText('db.example.com'), { target: { value: 'localhost' } })
     pickSshHost('bastion-1')
     fireEvent.click(screen.getByText('Test Connection'))
     await waitFor(() => expect(api.mongo.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', sshHostId: 'bastion-1' })))
@@ -662,7 +662,7 @@ describe('AddConnectionModal — connect through SSH host', () => {
 
     renderModal()
     goToConfig('Redis')
-    fireEvent.change(screen.getByPlaceholderText('192.168.1.10'), { target: { value: 'localhost' } })
+    fireEvent.change(screen.getByPlaceholderText('server.example.com'), { target: { value: 'localhost' } })
     pickSshHost('bastion-1')
     fireEvent.click(screen.getByText('Test Connection'))
     await waitFor(() => expect(api.redis.connect).toHaveBeenCalledWith(expect.objectContaining({ host: 'localhost', sshHostId: 'bastion-1' })))

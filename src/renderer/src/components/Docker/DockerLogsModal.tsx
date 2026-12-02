@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { X, ArrowDownToLine, Loader2 } from 'lucide-react'
+import Backdrop from '../Backdrop'
 
 const TAIL_OPTIONS = [100, 500, 1000, 5000]
 
@@ -10,7 +11,7 @@ interface Props {
   onClose: () => void
 }
 
-export default function DockerLogsModal({ dockerId, containerName, containerId, onClose }: Props) {
+export default function DockerLogsModal({ dockerId, containerName, containerId, onClose }: Readonly<Props>) {
   const [tail, setTail] = useState(500)
   const [follow, setFollow] = useState(true)
   const [streaming, setStreaming] = useState(false)
@@ -64,10 +65,10 @@ export default function DockerLogsModal({ dockerId, containerName, containerId, 
   }, [onClose])
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.55)' }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+      onDismiss={onClose}
     >
       <div
         className="w-[80vw] max-w-[960px] h-[70vh] flex flex-col rounded-xl overflow-hidden animate-slide-up"
@@ -129,6 +130,6 @@ export default function DockerLogsModal({ dockerId, containerName, containerId, 
           </div>
         )}
       </div>
-    </div>
+    </Backdrop>
   )
 }

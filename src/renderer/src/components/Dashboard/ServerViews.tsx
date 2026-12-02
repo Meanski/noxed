@@ -43,7 +43,7 @@ export function HealthCard({
   onDragOver,
   onDrop,
   onDragEnd,
-}: HealthCardProps) {
+}: Readonly<HealthCardProps>) {
   const color = session.color ?? '#3B5CCC'
   const cpu = metrics?.cpu ?? 0
   const memUsed = metrics?.memUsed ?? 0
@@ -170,7 +170,7 @@ function compactStatus(live: boolean | undefined, isConnected: boolean, metricCa
   return metricCapable ? 'waiting for metrics' : 'Connected'
 }
 
-export function CompactServerCard({ session, metrics, isConnected, onConnect, onContextMenu }: ServerViewProps) {
+export function CompactServerCard({ session, metrics, isConnected, onConnect, onContextMenu }: Readonly<ServerViewProps>) {
   const color = session.color ?? '#3B5CCC'
   const reach = reachabilityInfo(isConnected)
   const metricCapable = isMetricCapable(session.type)
@@ -202,7 +202,7 @@ export function CompactServerCard({ session, metrics, isConnected, onConnect, on
   )
 }
 
-export function ServerListRow({ session, metrics, isConnected, onConnect, onContextMenu }: ServerViewProps) {
+export function ServerListRow({ session, metrics, isConnected, onConnect, onContextMenu }: Readonly<ServerViewProps>) {
   const color = session.color ?? '#3B5CCC'
   const reach = reachabilityInfo(isConnected)
   const live = isConnected && metrics?.available

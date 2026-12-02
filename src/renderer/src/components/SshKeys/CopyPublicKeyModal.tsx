@@ -93,14 +93,8 @@ export default function CopyPublicKeyModal({ sessionId, onClose }: Readonly<Copy
           </select>
         </ModalField>
       )}
-      {outcome && (
-        <p
-          role={outcome.kind === 'error' ? 'alert' : 'status'}
-          style={{ color: outcome.kind === 'error' ? 'var(--nox-danger-text)' : 'var(--nox-text)' }}
-        >
-          {outcome.text}
-        </p>
-      )}
+      {outcome?.kind === 'error' && <p role="alert" style={{ color: 'var(--nox-danger-text)' }}>{outcome.text}</p>}
+      {outcome && outcome.kind !== 'error' && <output className="block" style={{ color: 'var(--nox-text)' }}>{outcome.text}</output>}
     </Modal>
   )
 }

@@ -46,13 +46,16 @@ export default function ResourceTable(props: Readonly<ResourceTableProps>) {
   }
 }
 
+const SKELETON_ROWS = [0, 1, 2, 3, 4, 5]
+
 function TableSkeleton({ cols }: Readonly<{ cols: number }>) {
+  const columns = Array.from({ length: cols }, (_, col) => col)
   return (
     <div className="p-5 space-y-2">
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className="flex gap-4" style={{ opacity: 1 - i * 0.12 }}>
-          {Array.from({ length: cols }).map((_, j) => (
-            <div key={j} className="h-4 rounded" style={{ flex: j === 0 ? 3 : 1, background: 'var(--nox-border)' }} />
+      {SKELETON_ROWS.map((row) => (
+        <div key={row} className="flex gap-4" style={{ opacity: 1 - row * 0.12 }}>
+          {columns.map((col) => (
+            <div key={col} className="h-4 rounded" style={{ flex: col === 0 ? 3 : 1, background: 'var(--nox-border)' }} />
           ))}
         </div>
       ))}

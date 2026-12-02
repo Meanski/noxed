@@ -55,7 +55,7 @@ export default function ConfigForm({ type, form, set, error, testResult, isEditi
         <div className="col-span-2">
           <FormField label="Hostname / IP">
             <FormInput
-              placeholder={type === 'database' ? '192.168.1.30' : '192.168.1.10'}
+              placeholder={type === 'database' ? 'db.example.com' : 'server.example.com'}
               value={form.host}
               onChange={e => set('host', e.target.value)}
             />

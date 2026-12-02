@@ -16,8 +16,7 @@ function reset(overrides: Record<string, any> = {}) {
 }
 
 function closeButtonFor(label: string): HTMLElement {
-  const pill = screen.getByText(label).closest('button')!
-  return pill.querySelector('[role="button"]') as HTMLElement
+  return screen.getByRole('button', { name: `Close ${label}` })
 }
 
 describe('TabBar', () => {
@@ -83,7 +82,7 @@ describe('TabBar', () => {
 
     fireEvent.click(closeButtonFor('live-tab'))
     const backdrop = document.querySelector('.fixed.inset-0') as HTMLElement
-    fireEvent.click(backdrop)
+    fireEvent.mouseDown(backdrop)
     expect(screen.queryByText('Close active session?')).toBeNull()
   })
 
@@ -95,16 +94,16 @@ describe('TabBar', () => {
     expect(screen.getByText(/Closing will discard them/)).toBeTruthy()
   })
 
-  it('supports Enter and Space on the close affordance', async () => {
+  it('closes from a native button beside the tab, so the keyboard reaches it', async () => {
     seedStore({ tabs: [makeTab({ id: 't1', view: 'terminal', label: 'live-tab', status: 'connected' })], activeTabId: 't1' })
     render(<TabBar />)
     await waitFor(() => expect(api.settings.get).toHaveBeenCalled())
 
-    fireEvent.keyDown(closeButtonFor('live-tab'), { key: 'Enter' })
-    expect(screen.getByText('Close active session?')).toBeTruthy()
-    fireEvent.click(screen.getByText('Cancel'))
+    const close = closeButtonFor('live-tab')
+    expect(close.tagName).toBe('BUTTON')
+    expect(close.parentElement?.closest('button')).toBeNull()
 
-    fireEvent.keyDown(closeButtonFor('live-tab'), { key: ' ' })
+    fireEvent.click(close)
     expect(screen.getByText('Close active session?')).toBeTruthy()
   })
 

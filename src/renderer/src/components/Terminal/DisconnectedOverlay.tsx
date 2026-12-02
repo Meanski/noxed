@@ -1,4 +1,5 @@
 import { IconAlert, IconRefresh, IconWifi } from '../Icons'
+import Backdrop from '../Backdrop'
 
 interface Props {
   message?: string
@@ -20,10 +21,10 @@ export default function DisconnectedOverlay({ message, onReconnect, connecting, 
   const blocked = connecting || cooldown > 0
   const showFail2banHint = failCount >= 2 && message?.toLowerCase().includes('timeout')
   return (
-    <div
+    <Backdrop
       className="absolute inset-0 flex items-center justify-center animate-fade-in backdrop-blur-sm"
       style={{ background: 'rgba(9,9,15,0.75)' }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onDismiss() }}
+      onDismiss={onDismiss}
     >
       <div className="text-center space-y-5 animate-slide-up max-w-[300px] px-6">
         <div className="relative mx-auto w-14 h-14">
@@ -66,6 +67,6 @@ export default function DisconnectedOverlay({ message, onReconnect, connecting, 
           </button>
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }

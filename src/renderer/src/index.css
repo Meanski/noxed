@@ -15,6 +15,7 @@
   --nox-hover:    rgba(229,231,235,0.6);
   --nox-active:   #EBF0FF;
   --nox-active-t: #3B5CCC;
+  --nox-selection: #CED6F2;
   /* Danger: text on surfaces, and a fill that carries white text (both ≥ 4.5:1) */
   --nox-danger-text: #B91C1C;
   --nox-danger-bg:   #B91C1C;
@@ -42,6 +43,7 @@ html.dark {
   --nox-hover:    rgba(48,54,61,0.7);
   --nox-active:   #1C2D5E;
   --nox-active-t: #79A0FF;
+  --nox-selection: #2A4380;
   --nox-danger-text: #FF7B72;
   --nox-danger-bg:   #B62324;
 
@@ -74,8 +76,8 @@ html.dark {
   }
 
   ::selection {
-    background: rgba(59,92,204,0.25);
-    color: #1A1D26;
+    background: var(--nox-selection);
+    color: var(--nox-text);
   }
 
   ::-webkit-scrollbar { width: 5px; height: 5px; }

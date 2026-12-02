@@ -1,8 +1,8 @@
-import { app } from 'electron'
+import { app, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import * as k8s from '@kubernetes/client-node'
 import { join } from 'node:path'
 import { isAllowedKubeconfigPath, validateK8sName } from './security'
-import { ValidationError } from './errors'
+import { ConnectionError, ValidationError } from './errors'
 
 export interface CachedConfig {
   kc: k8s.KubeConfig
@@ -75,5 +75,39 @@ export function contextsWithServer(kc: k8s.KubeConfig): { name: string; server: 
   return kc.getContexts().map(ctx => {
     const cluster = clusters.find(c => c.name === ctx.cluster)
     return { name: ctx.name, server: cluster?.server ?? '' }
+  })
+}
+
+function statusMessage(body: unknown): string | undefined {
+  let status = body
+  if (typeof body === 'string') {
+    try {
+      status = JSON.parse(body)
+    } catch {
+      return undefined // not a Status object: fall back to the HTTP code
+    }
+  }
+  const message = (status as { message?: unknown } | null)?.message
+  return typeof message === 'string' && message ? message : undefined
+}
+
+/**
+ * What the API server said about a failed call. ApiException's own `message`
+ * is a dump of the status code, body and every response header, which is not
+ * something to put in front of the user.
+ */
+export function describeK8sError(err: k8s.ApiException<unknown>): string {
+  return statusMessage(err.body) ?? `Kubernetes API request failed (HTTP ${err.code})`
+}
+
+/** Registers a handler whose Kubernetes API failures reach the renderer as a readable ConnectionError. */
+export function handleK8s(channel: string, handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void {
+  ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+    try {
+      return await handler(event, ...args)
+    } catch (err) {
+      if (err instanceof k8s.ApiException) throw new ConnectionError(describeK8sError(err), { cause: err })
+      throw err
+    }
   })
 }

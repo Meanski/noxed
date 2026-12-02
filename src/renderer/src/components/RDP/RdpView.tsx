@@ -165,7 +165,7 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
     if (!target) return // hidden tab: keep the current desktop
     const timer = setTimeout(() => {
       const canvas = canvasRef.current
-      if (canvas && canvas.width === target.width && canvas.height === target.height) return
+      if (canvas?.width === target.width && canvas.height === target.height) return
       send(`rs ${target.width} ${target.height}`)
     }, RESIZE_DEBOUNCE_MS)
     return () => clearTimeout(timer)

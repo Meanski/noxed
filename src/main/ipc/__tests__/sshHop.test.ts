@@ -94,7 +94,7 @@ describe('isLoopbackAddress', () => {
 describe('ChannelSocket', () => {
   it('holds writes until the channel opens, then emits connect and carries data both ways', async () => {
     let resolveOpen!: (c: FakeChannel) => void
-    const socket = new ChannelSocket(() => new Promise((resolve) => { resolveOpen = resolve as never }) as never)
+    const socket = ChannelSocket.open(() => new Promise((resolve) => { resolveOpen = resolve as never }) as never)
     const onConnect = vi.fn()
     socket.on('connect', onConnect)
     expect(socket.connect()).toBe(socket)
@@ -117,7 +117,7 @@ describe('ChannelSocket', () => {
   })
 
   it('offers the net.Socket knobs drivers call', () => {
-    const socket = new ChannelSocket(async () => new FakeChannel() as never)
+    const socket = ChannelSocket.open(async () => new FakeChannel() as never)
     expect(socket.setNoDelay()).toBe(socket)
     expect(socket.setKeepAlive()).toBe(socket)
     expect(socket.setTimeout()).toBe(socket)
@@ -128,7 +128,7 @@ describe('ChannelSocket', () => {
 
   it('reports a channel that fails to open as an error event', async () => {
     const failure = new SshHopError('SSH host "bastion": refused')
-    const socket = new ChannelSocket(async () => { throw failure })
+    const socket = ChannelSocket.open(async () => { throw failure })
     const onError = vi.fn()
     socket.on('error', onError)
     await expect(socket.ready).rejects.toBe(failure)
@@ -139,7 +139,7 @@ describe('ChannelSocket', () => {
   it('closes a channel that opens after the socket was destroyed', async () => {
     const channel = new FakeChannel()
     let resolveOpen!: (c: FakeChannel) => void
-    const socket = new ChannelSocket(() => new Promise((resolve) => { resolveOpen = resolve as never }) as never)
+    const socket = ChannelSocket.open(() => new Promise((resolve) => { resolveOpen = resolve as never }) as never)
     socket.destroy()
     resolveOpen(channel)
     await tick()
@@ -148,7 +148,7 @@ describe('ChannelSocket', () => {
 
   it('destroys its channel when destroyed', async () => {
     const channel = new FakeChannel()
-    const socket = new ChannelSocket(async () => channel as never)
+    const socket = ChannelSocket.open(async () => channel as never)
     await socket.ready
     socket.destroy()
     expect(channel.destroyed).toBe(true)

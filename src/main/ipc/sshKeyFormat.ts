@@ -127,7 +127,9 @@ export function publicKeyType(blob: Buffer): string | null {
 
 /** OpenSSH's SHA256 fingerprint of a public key blob, as `ssh-keygen -l` prints it. */
 export function fingerprintSha256(blob: Buffer): string {
-  return `SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`
+  // '=' only ever appears in base64 as trailing padding.
+  const [unpadded] = createHash('sha256').update(blob).digest('base64').split('=', 1)
+  return `SHA256:${unpadded}`
 }
 
 export interface PublicKeyLine {
@@ -138,13 +140,19 @@ export interface PublicKeyLine {
   comment: string
 }
 
+/** The text before the first run of whitespace, and the text after it. */
+function splitAtWhitespace(text: string): [head: string, rest: string] {
+  const end = text.search(/\s/)
+  return end === -1 ? [text, ''] : [text.slice(0, end), text.slice(end).trimStart()]
+}
+
 /** Parses an OpenSSH public key line (`type base64 [comment]`), or null if it isn't one. */
 export function parsePublicKeyLine(line: string): PublicKeyLine | null {
   const trimmed = line.trim()
   if (trimmed.length === 0 || trimmed.length > MAX_PUBLIC_LINE_LENGTH) return null
-  const match = /^(\S+)\s+([A-Za-z0-9+/]+={0,2})(?:\s+(.*))?$/.exec(trimmed)
-  if (!match) return null
-  const [, type, base64, comment = ''] = match
+  const [type, afterType] = splitAtWhitespace(trimmed)
+  const [base64, comment] = splitAtWhitespace(afterType)
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || /[\n\r\u2028\u2029]/.test(comment)) return null
   const blob = Buffer.from(base64, 'base64')
   try {
     // The blob names its own type; a mismatch means a corrupt or doctored line.

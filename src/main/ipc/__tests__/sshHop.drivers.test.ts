@@ -46,7 +46,7 @@ describe('drivers over ChannelSocket', () => {
     }))
     const client = new Client({
       host: 'db.internal', port: 5432, user: 'app', database: 'appdb', password: 'pw',
-      stream: () => new ChannelSocket(channelTo(port)),
+      stream: () => ChannelSocket.open(channelTo(port)),
     })
     await expect(client.connect()).rejects.toThrow('password authentication failed for user "app"')
     expect(startup).toContain('appdb')
@@ -59,7 +59,7 @@ describe('drivers over ChannelSocket', () => {
       head.writeUIntLE(payload.length, 0, 3)
       socket.end(Buffer.concat([head, payload]))
     })
-    const conn = createConnection({ host: 'db.internal', port: 3306, user: 'app', password: 'pw', database: 'appdb', stream: () => new ChannelSocket(channelTo(port)) })
+    const conn = createConnection({ host: 'db.internal', port: 3306, user: 'app', password: 'pw', database: 'appdb', stream: () => ChannelSocket.open(channelTo(port)) })
     await expect(conn).rejects.toThrow("Access denied for user 'app'")
   })
 
@@ -77,7 +77,7 @@ describe('drivers over ChannelSocket', () => {
         }
       }
     }))
-    const hop = { socket: () => new ChannelSocket(channelTo(port)) }
+    const hop = { socket: () => ChannelSocket.open(channelTo(port)) }
     const redis = new Redis({
       Connector: sshHopConnector(hop as unknown as SshHop),
       host: 'localhost', port: 6379, lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null,
