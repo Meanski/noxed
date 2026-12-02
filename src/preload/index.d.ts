@@ -60,6 +60,17 @@ interface SshKeyInfo {
   encrypted: boolean | null
 }
 
+interface KeyboardAuthPrompt {
+  requestId: string
+  connection: string
+  host: string
+  port: number
+  username: string
+  name: string
+  instructions: string
+  prompts: Array<{ prompt: string; echo: boolean }>
+}
+
 declare global {
   interface Window {
     api: {
@@ -261,6 +272,11 @@ declare global {
         remove: (host: string, port: number, keyType: string) => Promise<void>
         respond: (requestId: string, decision: HostKeyDecision) => Promise<void>
         onPrompt: (cb: (prompt: HostKeyPrompt) => void) => () => void
+        onDismiss: (cb: (requestId: string) => void) => () => void
+      }
+      kbdAuth: {
+        respond: (requestId: string, answers: string[] | null) => Promise<void>
+        onPrompt: (cb: (prompt: KeyboardAuthPrompt) => void) => () => void
         onDismiss: (cb: (requestId: string) => void) => () => void
       }
       rdp: {

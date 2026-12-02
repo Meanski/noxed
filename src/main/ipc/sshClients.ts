@@ -1,4 +1,4 @@
-import { Client, Algorithms, ClientChannel, ConnectConfig, OpenSSHAgent, utils, type BaseAgent, type GetStreamCallback, type IdentityCallback, type ParsedKey, type SignCallback, type SigningRequestOptions } from 'ssh2'
+import { Client, Algorithms, ClientChannel, ConnectConfig, OpenSSHAgent, utils, type AnyAuthMethod, type BaseAgent, type GetStreamCallback, type IdentityCallback, type ParsedKey, type SignCallback, type SigningRequestOptions } from 'ssh2'
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +8,7 @@ import { isAllowedKeyPath } from './security'
 import { getStoredSettings } from './settings'
 import { AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError, toMessage } from './errors'
 import { describeSshError, SSH_HANDSHAKE_TIMEOUT_MS, verifiedHandshake } from './hostKeys'
+import { answerPromptsWith } from './kbdAuth'
 
 const SSH_ALGORITHMS: Algorithms = {
   kex: [
@@ -96,50 +97,8 @@ export interface SshTarget {
   privateKey?: string
   sock?: ClientChannel
   agentForward?: boolean
-}
-
-const MAX_PROMPT_IN_ERROR = 60
-
-/** A hidden prompt asking for a password, the only kind the saved password may answer. */
-export function isPasswordPrompt(prompt: unknown): boolean {
-  if (!prompt || typeof prompt !== 'object') return false
-  const { prompt: text, echo } = prompt as { prompt?: unknown; echo?: unknown }
-  return echo !== true && typeof text === 'string' && /password/i.test(text)
-}
-
-// Server-supplied text: strip control characters and keep it short before
-// showing it in an error.
-function promptLabel(prompt: unknown): string {
-  const text = (prompt as { prompt?: unknown } | null)?.prompt
-  if (typeof text !== 'string') return ''
-  return text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_PROMPT_IN_ERROR)
-}
-
-/**
- * A keyboard-interactive listener that answers password prompts with the
- * saved password and nothing else. A verification code (TOTP, Duo) or other
- * question gets no answer at all: sending the password there is a certain
- * failed attempt, which ban rules such as fail2ban count. Instead the login
- * stops and `onUnanswerable` gets the reason.
- */
-export function answerPromptsWith(password: string | undefined, onUnanswerable: (err: AuthRejectedError) => void) {
-  return (_name: string, _instructions: string, _lang: string, prompts: unknown[], finish: (answers: string[]) => void): void => {
-    // Servers may send an empty round (e.g. after the last answer); it needs an empty reply.
-    if (prompts.length === 0) return finish([])
-    const other = prompts.find((p) => !isPasswordPrompt(p))
-    if (other !== undefined) {
-      const label = promptLabel(other)
-      onUnanswerable(new AuthRejectedError(
-        `The server asked for a verification code or other answer${label ? ` ("${label}")` : ''}, which noxed can't answer yet, so it stopped instead of sending your password`,
-      ))
-      return
-    }
-    if (!password) {
-      onUnanswerable(new AuthRejectedError('The server asked for a password, but none is saved for this connection'))
-      return
-    }
-    finish(prompts.map(() => password))
-  }
+  /** The saved connection's name, shown in login prompts. */
+  label?: string
 }
 
 /**
@@ -158,7 +117,7 @@ export function connectRawClient(target: SshTarget): Promise<Client> {
     const client = new Client()
     let settled = false
 
-    client.on('keyboard-interactive', answerPromptsWith(target.password, (err) => {
+    client.on('keyboard-interactive', answerPromptsWith(client, target, (err) => {
       if (settled) return
       settled = true
       reject(err)
@@ -186,7 +145,7 @@ export function connectRawClient(target: SshTarget): Promise<Client> {
       agent: localAgent(),
       ...agentForwardOptions(target.agentForward),
       tryKeyboard: true,
-      authHandler: target.password || target.privateKey ? undefined : defaultAuthMethods(target.username),
+      authHandler: target.password || target.privateKey ? undefined : defaultAuthMethods(target.username, client),
       ...sshConnectOptions(),
       ...verifiedHandshake(client, target.host, target.port),
       algorithms: { ...SSH_ALGORITHMS },
@@ -335,18 +294,23 @@ function readDefaultIdentities(): string[] {
 
 /**
  * Auth for a connection given no password or key — what `ssh user@host` does:
- * the SSH agent, then unencrypted default keys from ~/.ssh. Undefined when
- * neither exists, leaving ssh2's own defaults in place.
+ * the SSH agent, then unencrypted default keys from ~/.ssh, then
+ * keyboard-interactive (for servers that want a code after the key). Undefined
+ * when there's no agent or key, leaving ssh2's own defaults in place.
  */
-export function defaultAuthMethods(username: string): ConnectConfig['authHandler'] {
+export function defaultAuthMethods(username: string, client: Client): ConnectConfig['authHandler'] {
   // Keys are secrets like stored passwords: nothing reads or offers them
   // while noxed is locked.
   if (!isUnlocked()) throw new AuthError('App is locked — unlock noxed to use your SSH keys')
-  const methods: Array<{ type: 'agent'; username: string; agent: BaseAgent } | { type: 'publickey'; username: string; key: string }> = []
+  const methods: AnyAuthMethod[] = []
   const agent = localAgent()
   if (agent) methods.push({ type: 'agent', username, agent })
   for (const key of readDefaultIdentities()) methods.push({ type: 'publickey', username, key })
-  return methods.length > 0 ? methods : undefined
+  if (methods.length === 0) return undefined
+  // An explicit method list replaces ssh2's tryKeyboard, so it's listed here;
+  // the prompts reach the client's 'keyboard-interactive' listener.
+  methods.push({ type: 'keyboard-interactive', username, prompt: (...args) => client.emit('keyboard-interactive', ...args) })
+  return methods
 }
 
 export async function credentialsForSession(session: Session): Promise<{ password?: string; privateKey?: string }> {
@@ -426,6 +390,7 @@ export async function connectSessionClient(sessionId: string, openUpstream: Upst
       ...creds,
       sock,
       agentForward: session.agentForward,
+      label: session.label,
     })
   } catch (err) {
     upstream?.dispose()

@@ -28,7 +28,6 @@ vi.mock('../ssh', () => ({
   SSH_CONNECT_DEFAULTS: { algorithms: { kex: [] } },
 }))
 vi.mock('../sshClients', async (importOriginal) => ({
-  answerPromptsWith: (await importOriginal<typeof import('../sshClients')>()).answerPromptsWith,
   describeConnectFailure: (await importOriginal<typeof import('../sshClients')>()).describeConnectFailure,
   openJumpSocket: vi.fn(),
   defaultAuthMethods: vi.fn(() => [{ type: 'agent', username: 'u', agent: '/sock' }]),
@@ -215,7 +214,7 @@ describe('sftp:connect standalone client', () => {
     await pending
   })
 
-  it('stops instead of answering a password prompt when there is no password', async () => {
+  it('asks for a password prompt with no saved password, which needs noxed unlocked', async () => {
     const event = makeEvent()
     const pending = handler('sftp:connect')(event, { ...BASE_CONFIG }) as Promise<string>
     const client = lastClientInstance()
@@ -224,7 +223,7 @@ describe('sftp:connect standalone client', () => {
     const finish = vi.fn()
     client.emit('keyboard-interactive', 'n', 'i', 'l', [{ prompt: 'Password:' }], finish)
     expect(finish).not.toHaveBeenCalled()
-    await expect(pending).rejects.toThrow('none is saved for this connection')
+    await expect(pending).rejects.toThrow('unlock noxed to answer the login prompt')
     expect(client.end).toHaveBeenCalled()
   })
 

@@ -53,6 +53,7 @@ tool, not the golden standard when it comes to software development. If you want
 - Import hosts straight from `~/.ssh/config`, ProxyJump included
 - Quick connect to `user@host` without saving anything first
 - Host key verification against your `known_hosts`, with a prompt for new or changed keys
+- Two-factor and other keyboard-interactive logins: noxed asks you for the code, once per sign-in, never retrying on its own
 - Opt-in SSH agent forwarding, including Windows' OpenSSH agent
 - Local terminal tabs alongside your remote ones
 

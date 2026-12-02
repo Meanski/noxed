@@ -11,6 +11,7 @@ import NotificationHost from './components/Notifications/NotificationHost'
 import UnlockScreen from './components/UnlockScreen'
 import SidebarResizeHandle, { clampSidebarWidth } from './components/Sidebar/SidebarResizeHandle'
 import HostKeyPrompt from './components/HostKeys/HostKeyPrompt'
+import KeyboardAuthPrompt from './components/KeyboardAuth/KeyboardAuthPrompt'
 import McpApprovalPrompt from './components/Mcp/McpApprovalPrompt'
 import QuickConnectModal from './components/QuickConnect/QuickConnectModal'
 import CopyPublicKeyModal from './components/SshKeys/CopyPublicKeyModal'
@@ -188,6 +189,7 @@ export default function App() {
         <CopyPublicKeyModal sessionId={copyKeySessionId} onClose={() => useAppStore.getState().setCopyKeySessionId(null)} />
       )}
       <HostKeyPrompt />
+      <KeyboardAuthPrompt />
       <McpApprovalPrompt />
     </div>
   )

@@ -345,6 +345,18 @@ describe('hostKeys', () => {
   })
 })
 
+describe('kbdAuth', () => {
+  it('forwards answers and cancellation', () => {
+    expectInvoke(api.kbdAuth.respond, ['req-1', ['123456']], 'kbdauth:respond')
+    expectInvoke(api.kbdAuth.respond, ['req-1', null], 'kbdauth:respond')
+  })
+
+  it('subscriptions forward events and unsubscribe', () => {
+    expectSubscription(api.kbdAuth.onPrompt, 'kbdauth:prompt', [{ requestId: 'req-1' }])
+    expectSubscription(api.kbdAuth.onDismiss, 'kbdauth:dismiss', ['req-1'])
+  })
+})
+
 describe('rdp', () => {
   it('forwards invoke calls', () => {
     const config = { host: 'h', username: 'u', password: 'p' }

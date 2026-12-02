@@ -292,7 +292,7 @@ describe('ssh:connect', () => {
     await expect(pending).resolves.toBeTruthy()
   })
 
-  it('stops the login instead of answering a verification-code prompt', async () => {
+  it('never answers a verification-code prompt with the password (and asks only when unlocked)', async () => {
     const event = makeEvent()
     const pending = invokeConnect(event)
     await new Promise((r) => setImmediate(r))
@@ -301,7 +301,7 @@ describe('ssh:connect', () => {
     const finish = vi.fn()
     client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Verification code:', echo: false }], finish)
     expect(finish).not.toHaveBeenCalled()
-    await expect(pending).rejects.toThrow('verification code')
+    await expect(pending).rejects.toThrow('unlock noxed to answer the login prompt')
     expect(client.end).toHaveBeenCalled()
   })
 

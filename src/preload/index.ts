@@ -354,6 +354,22 @@ contextBridge.exposeInMainWorld('api', {
     },
   },
 
+  // SSH keyboard-interactive login questions (2FA codes and the like) that
+  // main can't answer itself. `answers` is null to cancel the login.
+  kbdAuth: {
+    respond: (requestId: string, answers: string[] | null) => ipcRenderer.invoke('kbdauth:respond', requestId, answers),
+    onPrompt: (cb: (prompt: unknown) => void) => {
+      const handler = (_e: any, prompt: unknown) => cb(prompt)
+      ipcRenderer.on('kbdauth:prompt', handler)
+      return () => ipcRenderer.off('kbdauth:prompt', handler)
+    },
+    onDismiss: (cb: (requestId: string) => void) => {
+      const handler = (_e: any, requestId: string) => cb(requestId)
+      ipcRenderer.on('kbdauth:dismiss', handler)
+      return () => ipcRenderer.off('kbdauth:dismiss', handler)
+    },
+  },
+
   // RDP (FreeRDP sidecar — desktop frames to a canvas, input over stdin)
   rdp: {
     connect: (config: { host: string; port?: number; username: string; password: string; width?: number; height?: number }) =>

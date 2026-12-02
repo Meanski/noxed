@@ -4,11 +4,11 @@ import { randomUUID } from 'node:crypto'
 import { ConnectionError, OwnershipError, ValidationError, toMessage } from './errors'
 import { validateHost, validatePort } from './security'
 import { verifiedHandshake } from './hostKeys'
+import { answerPromptsWith } from './kbdAuth'
 import {
   SSH_CONNECT_DEFAULTS,
   sshConnectOptions,
   describeConnectFailure,
-  answerPromptsWith,
   defaultAuthMethods,
   agentForwardOptions,
   localAgent,
@@ -275,7 +275,7 @@ async function connectDedicatedShell(config: SshConnectConfig, sender: WebConten
   // The executor can also throw (defaultAuthMethods refuses while locked).
   await new Promise<void>((resolve, reject) => {
     let ready = false
-    client.on('keyboard-interactive', answerPromptsWith(config.password, (err) => {
+    client.on('keyboard-interactive', answerPromptsWith(client, config, (err) => {
       reject(err)
       client.end()
     }))
@@ -308,7 +308,7 @@ async function connectDedicatedShell(config: SshConnectConfig, sender: WebConten
       agent: localAgent(),
       ...agentForwardOptions(config.agentForward),
       tryKeyboard: true,
-      authHandler: config.password || config.privateKey ? undefined : defaultAuthMethods(config.username),
+      authHandler: config.password || config.privateKey ? undefined : defaultAuthMethods(config.username, client),
       ...sshConnectOptions(),
       ...verifiedHandshake(client, config.host, config.port),
       algorithms: { ...SSH_CONNECT_DEFAULTS.algorithms },

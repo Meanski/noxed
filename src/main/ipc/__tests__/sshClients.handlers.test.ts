@@ -46,6 +46,11 @@ vi.mock('ssh2', async () => {
   return { Client: FakeClient, utils: { parseKey: vi.fn() }, OpenSSHAgent: class { constructor(public socketPath: string) {} getIdentities(cb: (err?: Error) => void) { cb() } sign() { return true } getStream(cb: (err?: Error) => void) { cb() } } }
 })
 
+// No window to show a login prompt in, so any question for the user ends as cancelled.
+vi.mock('electron', () => ({
+  ipcMain: { handle: vi.fn() },
+  BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
+}))
 vi.mock('../sessions', () => ({
   getSessionById: vi.fn(),
 }))
@@ -84,7 +89,7 @@ import type { Session } from '../sessions'
 import { getCredential, isUnlocked } from '../keychain'
 import { isAllowedKeyPath } from '../security'
 import { getStoredSettings } from '../settings'
-import { AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError } from '../errors'
+import { AuthCancelledError, AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError } from '../errors'
 
 function session(overrides: Partial<Session> = {}): Session {
   return {
@@ -216,16 +221,16 @@ describe('connectRawClient', () => {
     await pending
   })
 
-  it('never sends the password to a verification-code prompt, and stops the login', async () => {
+  it('asks the user instead of sending the password to a verification-code prompt', async () => {
     fakeSsh.connectImpl = null
     const pending = connectRawClient({ host: 'h', port: 22, username: 'u', password: 'pw' })
     const client = lastClient()
     const finish = vi.fn()
-    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Verification code:\x1b[2J', echo: false }], finish)
+    client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Verification code:', echo: false }], finish)
+    // With nowhere to show the prompt the login is cancelled, not failed.
+    await expect(pending).rejects.toBeInstanceOf(AuthCancelledError)
     expect(finish).not.toHaveBeenCalled()
     expect(client.end).toHaveBeenCalled()
-    await expect(pending).rejects.toBeInstanceOf(AuthRejectedError)
-    await expect(pending).rejects.toThrow('("Verification code: [2J")')
   })
 
   it('treats echoed prompts as something other than a password', async () => {
@@ -234,18 +239,18 @@ describe('connectRawClient', () => {
     const client = lastClient()
     const finish = vi.fn()
     client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Password: ', echo: false }, { prompt: 'Duo passcode or option (1-3):', echo: true }], finish)
+    await expect(pending).rejects.toBeInstanceOf(AuthCancelledError)
     expect(finish).not.toHaveBeenCalled()
-    await expect(pending).rejects.toThrow("noxed can't answer yet")
   })
 
-  it('stops rather than sending an empty answer when no password is saved', async () => {
+  it('asks the user rather than sending an empty answer when no password is saved', async () => {
     fakeSsh.connectImpl = null
     const pending = connectRawClient({ host: 'h', port: 22, username: 'u' })
     const client = lastClient()
     const finish = vi.fn()
     client.emit('keyboard-interactive', '', '', '', [{ prompt: 'Password:', echo: false }], finish)
+    await expect(pending).rejects.toBeInstanceOf(AuthCancelledError)
     expect(finish).not.toHaveBeenCalled()
-    await expect(pending).rejects.toThrow('none is saved for this connection')
   })
 })
 
@@ -462,16 +467,28 @@ describe('defaultAuthMethods', () => {
     // id_rsa is passphrase-protected, so parseKey rejects it.
     vi.mocked(utils.parseKey).mockImplementation(((key: string) => (key.endsWith('id_rsa') ? new Error('encrypted') : {})) as never)
 
-    expect(defaultAuthMethods('deploy')).toEqual([
+    expect(defaultAuthMethods('deploy', new Client())).toEqual([
       { type: 'agent', username: 'deploy', agent: expect.objectContaining({ socketPath: '/tmp/agent.sock' }) },
       { type: 'publickey', username: 'deploy', key: 'KEY:/home/me/.ssh/id_ed25519' },
+      { type: 'keyboard-interactive', username: 'deploy', prompt: expect.any(Function) },
     ])
+  })
+
+  it('ends with keyboard-interactive, whose prompts reach the client listener', () => {
+    process.env.SSH_AUTH_SOCK = '/tmp/agent.sock'
+    vi.mocked(statSync).mockImplementation((() => enoent()) as never)
+    const client = new Client()
+    const listener = vi.fn()
+    client.on('keyboard-interactive', listener)
+    const methods = defaultAuthMethods('deploy', client) as Array<{ type: string; prompt?: (...args: unknown[]) => void }>
+    methods.at(-1)?.prompt?.('name', 'instructions', '', [{ prompt: 'Code:', echo: false }], 'finish')
+    expect(listener).toHaveBeenCalledWith('name', 'instructions', '', [{ prompt: 'Code:', echo: false }], 'finish')
   })
 
   it('refuses to touch keys or the agent while noxed is locked', () => {
     vi.mocked(isUnlocked).mockReturnValue(false)
     vi.mocked(readFileSync).mockClear()
-    expect(() => defaultAuthMethods('deploy')).toThrow('App is locked')
+    expect(() => defaultAuthMethods('deploy', new Client())).toThrow('App is locked')
     expect(readFileSync).not.toHaveBeenCalled()
     vi.mocked(isUnlocked).mockReturnValue(true)
   })
@@ -481,7 +498,7 @@ describe('defaultAuthMethods', () => {
     vi.mocked(statSync).mockImplementation((() => ({ size: 400 })) as never)
     vi.mocked(readFileSync).mockImplementation(((path: string) => `KEY:${path}`) as never)
     vi.mocked(utils.parseKey).mockImplementation((() => ({})) as never)
-    const keys = (defaultAuthMethods('deploy') as unknown as Array<{ key: string }>).map((m) => m.key.split('/').pop())
+    const keys = (defaultAuthMethods('deploy', new Client()) as unknown as Array<{ type: string; key: string }>).filter((m) => m.type === 'publickey').map((m) => m.key.split('/').pop())
     expect(keys).toEqual(['id_rsa', 'id_ecdsa', 'id_ed25519'])
   })
 
@@ -493,7 +510,7 @@ describe('defaultAuthMethods', () => {
       if (path.endsWith('id_ecdsa')) throw Object.assign(new Error('denied'), { code: 'EACCES' })
       return enoent()
     }) as never)
-    expect(defaultAuthMethods('deploy')).toBeUndefined()
+    expect(defaultAuthMethods('deploy', new Client())).toBeUndefined()
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('id_ecdsa'))
     errSpy.mockRestore()
   })

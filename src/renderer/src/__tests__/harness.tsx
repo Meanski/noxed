@@ -206,6 +206,11 @@ export function buildWindowApi() {
       onPrompt: vi.fn().mockImplementation(unsub),
       onDismiss: vi.fn().mockImplementation(unsub),
     },
+    kbdAuth: {
+      respond: vi.fn().mockResolvedValue(undefined),
+      onPrompt: vi.fn().mockImplementation(unsub),
+      onDismiss: vi.fn().mockImplementation(unsub),
+    },
     rdp: {
       connect: vi.fn().mockResolvedValue('rdp-1'),
       disconnect: vi.fn().mockResolvedValue(undefined),

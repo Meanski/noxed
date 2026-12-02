@@ -1,6 +1,5 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { ipcMain } from 'electron'
 import Store from 'electron-store'
-import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +16,7 @@ import {
   type TrustedHostKey,
 } from './knownHosts'
 import { isUnlocked } from './keychain'
+import { createPromptQueue, type AskHooks } from './promptQueue'
 import { isUuid, validateHost, validatePort } from './security'
 
 export type HostKeyDecision = 'trust' | 'once' | 'reject'
@@ -52,11 +52,6 @@ export const SSH_HANDSHAKE_TIMEOUT_MS = 30_000
 const MAX_KNOWN_HOSTS_BYTES = 4 * 1024 * 1024
 const DECISIONS = new Set<HostKeyDecision>(['trust', 'once', 'reject'])
 
-interface PendingPrompt {
-  webContentsId: number
-  settle: (decision: HostKeyDecision) => void
-}
-
 /** Told when verification starts and stops waiting on the user. */
 interface PromptWatcher {
   onPromptStart: () => void
@@ -73,7 +68,6 @@ interface InflightCheck {
   abandoned: boolean
 }
 
-const pending = new Map<string, PendingPrompt>()
 // Several connections to the same unknown host (restored split panes, the
 // multi-host runner) share one prompt instead of stacking duplicates.
 const inflight = new Map<string, InflightCheck>()
@@ -123,96 +117,16 @@ function fingerprintOfB64(key: string): string {
   return fingerprintOf(Buffer.from(key, 'base64'))
 }
 
-function promptTarget(): Electron.WebContents | null {
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  return win && !win.isDestroyed() ? win.webContents : null
-}
+const prompts = createPromptQueue<Omit<HostKeyPrompt, 'requestId'>, HostKeyDecision>({
+  promptChannel: 'hostkeys:prompt',
+  dismissChannel: 'hostkeys:dismiss',
+  timeoutMs: PROMPT_TIMEOUT_MS,
+  logTag: 'hostkeys',
+})
 
-interface AskHooks {
-  /** Called once the prompt is on screen, with a way to withdraw it. */
-  onOpen?: (cancel: () => void) => void
-  /** Checked before a queued prompt is shown; true skips it as rejected. */
-  cancelled?: () => boolean
-}
-
-interface QueuedAsk {
-  prompt: Omit<HostKeyPrompt, 'requestId'>
-  hooks: AskHooks
-  resolve: (decision: HostKeyDecision) => void
-}
-
-// The renderer shows one prompt at a time, so main presents them one at a time
-// too: each prompt's timeout only starts when it's actually on screen (the
-// runner can hit dozens of new hosts at once).
-const askQueue: QueuedAsk[] = []
-let presenting = false
-
-function askUser(prompt: Omit<HostKeyPrompt, 'requestId'>, hooks: AskHooks = {}): Promise<HostKeyDecision> {
-  return new Promise((resolve) => {
-    askQueue.push({ prompt, hooks, resolve })
-    presentNext()
-  })
-}
-
-// webContents.send throws if the renderer crashed or is going away; that must
-// never stop a prompt settling or the queue advancing.
-function safeSend(target: Electron.WebContents, channel: string, payload: unknown): boolean {
-  if (target.isDestroyed()) return false
-  try {
-    target.send(channel, payload)
-    return true
-  } catch (err) {
-    console.error(`[hostkeys] could not send ${channel}: ${toMessage(err)}`)
-    return false
-  }
-}
-
-function presentNext(): void {
-  if (presenting) return
-  const next = askQueue.shift()
-  if (!next) return
-  if (next.hooks.cancelled?.()) {
-    next.resolve('reject')
-    presentNext()
-    return
-  }
-  presenting = true
-  present(next.prompt, next.hooks.onOpen).catch((): HostKeyDecision => 'reject').then((decision) => {
-    presenting = false
-    next.resolve(decision)
-    presentNext()
-  })
-}
-
-function present(prompt: Omit<HostKeyPrompt, 'requestId'>, onOpen?: (cancel: () => void) => void): Promise<HostKeyDecision> {
-  const target = promptTarget()
-  if (!target) return Promise.resolve('reject')
-  const requestId = randomUUID()
-  return new Promise((resolve) => {
-    // Every exit path (answer, timeout, window closed) goes through settle so
-    // the timer and the destroyed listener are always released.
-    const settle = (decision: HostKeyDecision) => {
-      pending.delete(requestId)
-      clearTimeout(timer)
-      target.removeListener('destroyed', onDestroyed)
-      resolve(decision)
-    }
-    const onDestroyed = () => settle('reject')
-    const timer = setTimeout(() => {
-      safeSend(target, 'hostkeys:dismiss', requestId)
-      settle('reject')
-    }, PROMPT_TIMEOUT_MS)
-    target.once('destroyed', onDestroyed)
-    pending.set(requestId, { webContentsId: target.id, settle })
-    if (!safeSend(target, 'hostkeys:prompt', { ...prompt, requestId })) {
-      settle('reject')
-      return
-    }
-    onOpen?.(() => {
-      safeSend(target, 'hostkeys:dismiss', requestId)
-      settle('reject')
-    })
-  })
+async function askUser(prompt: Omit<HostKeyPrompt, 'requestId'>, hooks: AskHooks): Promise<HostKeyDecision> {
+  const outcome = await prompts.ask(prompt, hooks)
+  return outcome.answered ? outcome.value : 'reject'
 }
 
 // Pauses every waiting connection's handshake timer while the user decides.
@@ -334,6 +248,25 @@ function abandonWatcher(watcher: PromptWatcher): void {
   }
 }
 
+const handshakeWatchers = new WeakMap<Client, PromptWatcher>()
+
+/**
+ * Stops the handshake timer of a client connected with verifiedHandshake while
+ * the user answers a login prompt (a 2FA code can take longer than the
+ * handshake allows). Returns the call that restarts it.
+ */
+export function pauseHandshakeTimer(client: Client): () => void {
+  const watcher = handshakeWatchers.get(client)
+  if (!watcher) return () => {}
+  watcher.onPromptStart()
+  let resumed = false
+  return () => {
+    if (resumed) return
+    resumed = true
+    watcher.onPromptEnd()
+  }
+}
+
 /**
  * Connect options that verify the host key and enforce the handshake timeout
  * ourselves. ssh2's own readyTimeout can't be paused, so it would kill the
@@ -367,6 +300,7 @@ export function verifiedHandshake(client: Client, host: string, port: number): P
   client.once('ready', finish)
   client.once('error', abandon)
   client.once('close', abandon)
+  handshakeWatchers.set(client, watcher)
   arm()
 
   return {
@@ -404,12 +338,12 @@ export function registerHostKeyHandlers(): void {
     if (!isUuid(rawRequestId) || !DECISIONS.has(rawDecision as HostKeyDecision)) {
       throw new ValidationError('Invalid host key response')
     }
-    const entry = pending.get(rawRequestId)
+    const entry = prompts.pendingFor(event.sender.id, rawRequestId)
     // Only the window that was asked may answer; anything else is ignored.
-    if (entry?.webContentsId !== event.sender.id) return
+    if (!entry) return
     // Trusting a key is a privileged action, so it waits behind the lock
     // screen; the prompt stays pending until the app is unlocked.
     if (rawDecision !== 'reject' && !isUnlocked()) throw new AuthError('Unlock noxed to trust a host key')
-    entry.settle(rawDecision as HostKeyDecision)
+    entry.answer(rawDecision as HostKeyDecision)
   })
 }

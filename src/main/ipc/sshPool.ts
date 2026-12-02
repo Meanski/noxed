@@ -78,8 +78,10 @@ function retryDelayMs(attempts: number, error: Error): number {
   return Math.min(RETRY_BASE_MS * 2 ** (attempts - 1), RETRY_CAP_MS)
 }
 
-// Only failures the server saw count: a locked app, a missing key file or a
-// bad saved setting never reached it and should not delay the next try.
+// Only failures the server saw count: a locked app, a missing key file, a bad
+// saved setting or a login prompt the user cancelled (AuthCancelledError, no
+// answer sent) should not delay the next try. A wrong 2FA code is rejected by
+// the server, arrives as AuthRejectedError and holds like a wrong password.
 function countsAsAttempt(err: unknown): err is Error {
   return err instanceof ConnectionError || err instanceof AuthRejectedError
 }

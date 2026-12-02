@@ -20,6 +20,17 @@ export class AuthRejectedError extends AuthError {
   }
 }
 
+/**
+ * The user cancelled a login prompt or let it time out. Nothing was sent to the
+ * server, so unlike AuthRejectedError it doesn't count as a failed attempt.
+ */
+export class AuthCancelledError extends AuthError {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AuthCancelledError'
+  }
+}
+
 export class ConnectionError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options)

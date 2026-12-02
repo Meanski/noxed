@@ -31,7 +31,7 @@ import {
   STABLE_CONNECTION_MS,
   MAX_CONNECTIONS_PER_HOST,
 } from '../sshPool'
-import { AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError } from '../errors'
+import { AuthCancelledError, AuthError, AuthRejectedError, ConnectionError, NotFoundError, ValidationError } from '../errors'
 
 interface FakeConn extends ManagedSshConnection {
   client: EventEmitter & ManagedSshConnection['client']
@@ -218,6 +218,32 @@ describe('acquireSessionClient failures', () => {
     await expect(acquireSessionClient('s1')).rejects.toThrow('missing a host')
     await expect(acquireSessionClient('s1')).resolves.toBeTruthy()
     expect(connectSessionClient).toHaveBeenCalledTimes(3)
+  })
+
+  it('lets the user try again at once after cancelling a login prompt', async () => {
+    vi.mocked(connectSessionClient).mockRejectedValueOnce(new AuthCancelledError('Login to Prod cancelled'))
+    await expect(acquireSessionClient('s1')).rejects.toBeInstanceOf(AuthCancelledError)
+    await expect(acquireSessionClient('s1')).resolves.toBeTruthy()
+    expect(connectSessionClient).toHaveBeenCalledTimes(2)
+  })
+
+  it('holds back after a wrong verification code like a wrong password, without retrying', async () => {
+    // ssh2 reports a refused code as a failed client-authentication: an AuthRejectedError.
+    vi.mocked(connectSessionClient).mockRejectedValueOnce(new AuthRejectedError('All configured authentication methods failed'))
+    await expect(acquireSessionClient('s1')).rejects.toBeInstanceOf(AuthRejectedError)
+    expect(connectSessionClient).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await expect(acquireSessionClient('s1')).rejects.toThrow('Not retrying')
+    expect(connectSessionClient).toHaveBeenCalledTimes(1)
+  })
+
+  it('shares one login prompt between everyone waiting on the connection', async () => {
+    let cancel: (err: Error) => void = () => {}
+    vi.mocked(connectSessionClient).mockImplementationOnce(() => new Promise((_resolve, reject) => { cancel = reject }))
+    const waiting = [acquireSessionClient('s1'), acquireSessionClient('s1')]
+    cancel(new AuthCancelledError('Login to Prod cancelled'))
+    for (const w of waiting) await expect(w).rejects.toBeInstanceOf(AuthCancelledError)
+    expect(connectSessionClient).toHaveBeenCalledTimes(1)
   })
 
   it('counts a drop right after logging in as a failed attempt', async () => {

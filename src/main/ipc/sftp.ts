@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 import { getOwnedSshClient, SSH_CONNECT_DEFAULTS, sshConnectOptions } from './ssh'
 import { isInsideHome, isLikelyTextFile, validateHost, validatePort } from './security'
-import { answerPromptsWith, defaultAuthMethods, describeConnectFailure, localAgent, ManagedSshConnection } from './sshClients'
+import { answerPromptsWith } from './kbdAuth'
+import { defaultAuthMethods, describeConnectFailure, localAgent, ManagedSshConnection } from './sshClients'
 import { isChannelRefused, openJumpThroughShared, openOnSharedConnection, validateSshSessionId } from './sshPool'
 import { verifiedHandshake } from './hostKeys'
 
@@ -184,7 +185,7 @@ async function openDedicatedSftp(event: IpcMainInvokeEvent, config: SftpConnectC
   await new Promise<void>((resolve, reject) => {
     client.on('ready', () => resolve())
     client.on('error', (err) => reject(describeConnectFailure(err)))
-    client.on('keyboard-interactive', answerPromptsWith(config.password, (err) => {
+    client.on('keyboard-interactive', answerPromptsWith(client, config, (err) => {
       reject(err)
       client.end()
     }))
@@ -197,7 +198,7 @@ async function openDedicatedSftp(event: IpcMainInvokeEvent, config: SftpConnectC
       sock,
       agent: localAgent(),
       tryKeyboard: true,
-      authHandler: config.password || config.privateKey ? undefined : defaultAuthMethods(config.username),
+      authHandler: config.password || config.privateKey ? undefined : defaultAuthMethods(config.username, client),
       ...sshConnectOptions(),
       ...verifiedHandshake(client, config.host, config.port),
       algorithms: { ...SSH_CONNECT_DEFAULTS.algorithms },
