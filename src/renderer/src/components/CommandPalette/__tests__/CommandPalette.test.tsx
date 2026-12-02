@@ -160,14 +160,14 @@ describe('CommandPalette', () => {
     expect(useAppStore.getState().tabs).toHaveLength(0)
   })
 
-  it('closes when clicking the backdrop but not the panel', () => {
+  it('closes when pressing the backdrop but not the panel', () => {
     const { container } = render(<CommandPalette onClose={onClose} />)
     const backdrop = container.firstChild as HTMLElement
 
-    fireEvent.click(screen.getByPlaceholderText('Search servers, commands…'))
+    fireEvent.mouseDown(screen.getByPlaceholderText('Search servers, commands…'))
     expect(onClose).not.toHaveBeenCalled()
 
-    fireEvent.click(backdrop)
+    fireEvent.mouseDown(backdrop)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 

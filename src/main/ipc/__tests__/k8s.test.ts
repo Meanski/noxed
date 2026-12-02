@@ -11,7 +11,8 @@ const h = vi.hoisted(() => ({
   logFn: vi.fn(),
 }))
 
-vi.mock('@kubernetes/client-node', () => {
+vi.mock('@kubernetes/client-node', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@kubernetes/client-node')>()
   class KubeConfig {
     loadFromDefault = vi.fn()
     loadFromFile = vi.fn()
@@ -24,11 +25,7 @@ vi.mock('@kubernetes/client-node', () => {
   class PortForward { portForward = h.portForward }
   class Exec { exec = h.execFn }
   class Log { log = h.logFn }
-  class CoreV1Api {}
-  class AppsV1Api {}
-  class NetworkingV1Api {}
-  class BatchV1Api {}
-  return { KubeConfig, PortForward, Exec, Log, CoreV1Api, AppsV1Api, NetworkingV1Api, BatchV1Api }
+  return { ...actual, KubeConfig, PortForward, Exec, Log }
 })
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '/tmp/noxed-test-userdata') },
@@ -95,28 +92,26 @@ describe('k8s contexts', () => {
 describe('k8s:events', () => {
   it('sorts newest-first by lastTimestamp and maps fields with defaults', async () => {
     h.api.listNamespacedEvent.mockResolvedValueOnce({
-      body: {
-        items: [
-          {
-            metadata: { name: 'older', namespace: 'default' },
-            lastTimestamp: '2026-01-01T00:00:00Z',
-            type: 'Warning',
-            reason: 'BackOff',
-            message: 'restarting',
-            involvedObject: { kind: 'Pod', name: 'api-1' },
-            count: 4,
-          },
-          {
-            metadata: { name: 'newest', namespace: 'default' },
-            lastTimestamp: '2026-06-01T00:00:00Z',
-            involvedObject: { kind: 'Pod', name: 'api-2' },
-          },
-          {
-            metadata: { name: 'undated', namespace: 'default', creationTimestamp: '2025-12-01T00:00:00Z' },
-            involvedObject: { kind: 'Node', name: 'n1' },
-          },
-        ],
-      },
+      items: [
+        {
+          metadata: { name: 'older', namespace: 'default' },
+          lastTimestamp: '2026-01-01T00:00:00Z',
+          type: 'Warning',
+          reason: 'BackOff',
+          message: 'restarting',
+          involvedObject: { kind: 'Pod', name: 'api-1' },
+          count: 4,
+        },
+        {
+          metadata: { name: 'newest', namespace: 'default' },
+          lastTimestamp: '2026-06-01T00:00:00Z',
+          involvedObject: { kind: 'Pod', name: 'api-2' },
+        },
+        {
+          metadata: { name: 'undated', namespace: 'default', creationTimestamp: '2025-12-01T00:00:00Z' },
+          involvedObject: { kind: 'Node', name: 'n1' },
+        },
+      ],
     })
     const rows = (await handler('k8s:events')({}, 'ctx', 'default')) as Array<Record<string, unknown>>
     expect(rows.map((r) => r.name)).toEqual(['newest', 'older', 'undated'])

@@ -330,6 +330,7 @@ export default function Dashboard() {
                 >
                   <div className="relative mb-4 group">
                     <span
+                      role="none"
                       className="absolute -left-5 top-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 transition-opacity"
                       style={{ color: 'var(--nox-text-3)' }}
                       draggable

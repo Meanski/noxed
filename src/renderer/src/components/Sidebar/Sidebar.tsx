@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { LayoutDashboard, List, Star, Terminal, Settings, Search, FolderKanban, Plus, Cable, TerminalSquare } from 'lucide-react'
 import { useAppStore } from '../../store'
 import type { Session } from '../../store'
-import { ServerContextMenu, MenuItem, useMenuBehavior } from '../ServerContextMenu'
+import { ServerContextMenu, ContextMenuShell, MenuItem } from '../ServerContextMenu'
 import { rdpSupported } from '../../lib/platform'
 import { applySavedOrder } from '../../lib/sessionOrder'
 import ConnectionItem from './ConnectionItem'
@@ -320,22 +320,9 @@ function NavItem({ icon, label, active, onClick }: Readonly<{ icon: React.ReactN
 function EmptyAreaMenu({ x, y, onNewConnection, onClose }: Readonly<{
   x: number; y: number; onNewConnection: () => void; onClose: () => void
 }>) {
-  const { menuRef, pos } = useMenuBehavior(x, y, onClose)
-
   return (
-    <div
-      ref={menuRef}
-      className="fixed z-[100] rounded-lg py-1.5 min-w-[170px]"
-      style={{
-        left: pos.x,
-        top: pos.y,
-        background: 'var(--nox-surface)',
-        border: '1px solid var(--nox-border)',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
-      }}
-      onMouseDown={e => e.stopPropagation()}
-    >
+    <ContextMenuShell x={x} y={y} onClose={onClose} minWidth={170}>
       <MenuItem icon={<Plus className="w-3.5 h-3.5" />} label="New Connection" onClick={onNewConnection} />
-    </div>
+    </ContextMenuShell>
   )
 }

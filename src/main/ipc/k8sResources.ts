@@ -1,21 +1,23 @@
-import { ipcMain } from 'electron'
+import * as k8s from '@kubernetes/client-node'
 import { isUnlocked } from './keychain'
 import { ValidationError } from './errors'
-import { makeClient, validateOptionalKubeconfig, validateNamespace, validateResourceName } from './k8sConfig'
+import { handleK8s, makeClient, validateOptionalKubeconfig, validateNamespace, validateResourceName } from './k8sConfig'
+
+const MERGE_PATCH = k8s.setHeaderOptions('Content-Type', k8s.PatchStrategy.MergePatch)
 
 export function registerK8sResourceHandlers(): void {
-  ipcMain.handle('k8s:namespaces', async (_e, context: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:namespaces', async (_e, context: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
     const res = await core.listNamespace()
-    return res.body.items.map(n => n.metadata?.name ?? '')
+    return res.items.map(n => n.metadata?.name ?? '')
   })
 
   // ── Pods ────────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:pods', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:pods', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await core.listNamespacedPod(validateNamespace(namespace))
-    return res.body.items.map(p => ({
+    const res = await core.listNamespacedPod({ namespace: validateNamespace(namespace) })
+    return res.items.map(p => ({
       name: p.metadata?.name ?? '',
       namespace: p.metadata?.namespace ?? '',
       status: p.status?.phase ?? 'Unknown',
@@ -27,17 +29,17 @@ export function registerK8sResourceHandlers(): void {
     }))
   })
 
-  ipcMain.handle('k8s:deletePod', async (_e, context: unknown, namespace: unknown, name: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:deletePod', async (_e, context: unknown, namespace: unknown, name: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    await core.deleteNamespacedPod(validateResourceName(name), validateNamespace(namespace))
+    await core.deleteNamespacedPod({ name: validateResourceName(name), namespace: validateNamespace(namespace) })
   })
 
   // ── Deployments ─────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:deployments', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:deployments', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { apps } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await apps.listNamespacedDeployment(validateNamespace(namespace))
-    return res.body.items.map(d => ({
+    const res = await apps.listNamespacedDeployment({ namespace: validateNamespace(namespace) })
+    return res.items.map(d => ({
       name: d.metadata?.name ?? '',
       namespace: d.metadata?.namespace ?? '',
       ready: `${d.status?.readyReplicas ?? 0}/${d.spec?.replicas ?? 0}`,
@@ -47,20 +49,18 @@ export function registerK8sResourceHandlers(): void {
     }))
   })
 
-  ipcMain.handle('k8s:scaleDeployment', async (_e, context: unknown, namespace: unknown, name: unknown, replicas: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:scaleDeployment', async (_e, context: unknown, namespace: unknown, name: unknown, replicas: unknown, kubeconfigPath?: unknown) => {
     if (!Number.isInteger(replicas) || (replicas as number) < 0 || (replicas as number) > 10_000) {
       throw new ValidationError('Invalid replica count')
     }
     const { apps } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    await apps.patchNamespacedDeployment(validateResourceName(name), validateNamespace(namespace),
-      { spec: { replicas: replicas as number } },
-      undefined, undefined, undefined, undefined,
-      undefined,
-      { headers: { 'Content-Type': 'application/merge-patch+json' } }
+    await apps.patchNamespacedDeployment(
+      { name: validateResourceName(name), namespace: validateNamespace(namespace), body: { spec: { replicas: replicas as number } } },
+      MERGE_PATCH,
     )
   })
 
-  ipcMain.handle('k8s:restartDeployment', async (_e, context: unknown, namespace: unknown, name: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:restartDeployment', async (_e, context: unknown, namespace: unknown, name: unknown, kubeconfigPath?: unknown) => {
     const { apps } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
     const patch = {
       spec: {
@@ -71,19 +71,18 @@ export function registerK8sResourceHandlers(): void {
         }
       }
     }
-    await apps.patchNamespacedDeployment(validateResourceName(name), validateNamespace(namespace), patch,
-      undefined, undefined, undefined, undefined,
-      undefined,
-      { headers: { 'Content-Type': 'application/merge-patch+json' } }
+    await apps.patchNamespacedDeployment(
+      { name: validateResourceName(name), namespace: validateNamespace(namespace), body: patch },
+      MERGE_PATCH,
     )
   })
 
   // ── StatefulSets ────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:statefulsets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:statefulsets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { apps } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await apps.listNamespacedStatefulSet(validateNamespace(namespace))
-    return res.body.items.map(s => ({
+    const res = await apps.listNamespacedStatefulSet({ namespace: validateNamespace(namespace) })
+    return res.items.map(s => ({
       name: s.metadata?.name ?? '',
       namespace: s.metadata?.namespace ?? '',
       ready: `${s.status?.readyReplicas ?? 0}/${s.spec?.replicas ?? 0}`,
@@ -94,10 +93,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── DaemonSets ──────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:daemonsets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:daemonsets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { apps } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await apps.listNamespacedDaemonSet(validateNamespace(namespace))
-    return res.body.items.map(d => ({
+    const res = await apps.listNamespacedDaemonSet({ namespace: validateNamespace(namespace) })
+    return res.items.map(d => ({
       name: d.metadata?.name ?? '',
       namespace: d.metadata?.namespace ?? '',
       desired: d.status?.desiredNumberScheduled ?? 0,
@@ -109,10 +108,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── ReplicaSets ─────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:replicasets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:replicasets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { apps } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await apps.listNamespacedReplicaSet(validateNamespace(namespace))
-    return res.body.items
+    const res = await apps.listNamespacedReplicaSet({ namespace: validateNamespace(namespace) })
+    return res.items
       .filter(r => (r.spec?.replicas ?? 0) > 0 || (r.status?.replicas ?? 0) > 0)
       .map(r => ({
         name: r.metadata?.name ?? '',
@@ -125,10 +124,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── Jobs ────────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:jobs', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:jobs', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { batch } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await batch.listNamespacedJob(validateNamespace(namespace))
-    return res.body.items.map(j => ({
+    const res = await batch.listNamespacedJob({ namespace: validateNamespace(namespace) })
+    return res.items.map(j => ({
       name: j.metadata?.name ?? '',
       namespace: j.metadata?.namespace ?? '',
       completions: `${j.status?.succeeded ?? 0}/${j.spec?.completions ?? 1}`,
@@ -140,10 +139,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── CronJobs ────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:cronjobs', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:cronjobs', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { batch } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await batch.listNamespacedCronJob(validateNamespace(namespace))
-    return res.body.items.map(c => ({
+    const res = await batch.listNamespacedCronJob({ namespace: validateNamespace(namespace) })
+    return res.items.map(c => ({
       name: c.metadata?.name ?? '',
       namespace: c.metadata?.namespace ?? '',
       schedule: c.spec?.schedule ?? '',
@@ -156,10 +155,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── Services ────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:services', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:services', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await core.listNamespacedService(validateNamespace(namespace))
-    return res.body.items.map(s => ({
+    const res = await core.listNamespacedService({ namespace: validateNamespace(namespace) })
+    return res.items.map(s => ({
       name: s.metadata?.name ?? '',
       namespace: s.metadata?.namespace ?? '',
       type: s.spec?.type ?? '',
@@ -172,10 +171,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── Ingresses ───────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:ingresses', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:ingresses', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { networking } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await networking.listNamespacedIngress(validateNamespace(namespace))
-    return res.body.items.map(i => ({
+    const res = await networking.listNamespacedIngress({ namespace: validateNamespace(namespace) })
+    return res.items.map(i => ({
       name: i.metadata?.name ?? '',
       namespace: i.metadata?.namespace ?? '',
       hosts: i.spec?.rules?.map(r => r.host ?? '*').join(', ') ?? '',
@@ -188,10 +187,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── ConfigMaps ──────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:configmaps', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:configmaps', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await core.listNamespacedConfigMap(validateNamespace(namespace))
-    return res.body.items.map(cm => ({
+    const res = await core.listNamespacedConfigMap({ namespace: validateNamespace(namespace) })
+    return res.items.map(cm => ({
       name: cm.metadata?.name ?? '',
       namespace: cm.metadata?.namespace ?? '',
       keys: Object.keys(cm.data ?? {}).length,
@@ -201,10 +200,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── Secrets ─────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:secrets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:secrets', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await core.listNamespacedSecret(validateNamespace(namespace))
-    return res.body.items.map(s => ({
+    const res = await core.listNamespacedSecret({ namespace: validateNamespace(namespace) })
+    return res.items.map(s => ({
       name: s.metadata?.name ?? '',
       namespace: s.metadata?.namespace ?? '',
       type: s.type ?? '',
@@ -213,13 +212,13 @@ export function registerK8sResourceHandlers(): void {
     }))
   })
 
-  ipcMain.handle('k8s:secretDetail', async (_e, context: unknown, namespace: unknown, name: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:secretDetail', async (_e, context: unknown, namespace: unknown, name: unknown, kubeconfigPath?: unknown) => {
     if (!isUnlocked()) {
       throw new ValidationError('App must be unlocked to view secret values')
     }
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await core.readNamespacedSecret(validateResourceName(name), validateNamespace(namespace))
-    const raw = res.body.data ?? {}
+    const secret = await core.readNamespacedSecret({ name: validateResourceName(name), namespace: validateNamespace(namespace) })
+    const raw = secret.data ?? {}
     const decoded: Record<string, string> = {}
     for (const [k, v] of Object.entries(raw)) {
       decoded[k] = Buffer.from(v, 'base64').toString('utf8')
@@ -229,10 +228,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── Nodes ───────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:nodes', async (_e, context: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:nodes', async (_e, context: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
     const res = await core.listNode()
-    return res.body.items.map(n => {
+    return res.items.map(n => {
       const conditions = n.status?.conditions ?? []
       const ready = conditions.find(c => c.type === 'Ready')?.status === 'True'
       const roles = Object.keys(n.metadata?.labels ?? {})
@@ -254,10 +253,10 @@ export function registerK8sResourceHandlers(): void {
 
   // ── Events ──────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('k8s:events', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:events', async (_e, context: unknown, namespace: unknown, kubeconfigPath?: unknown) => {
     const { core } = makeClient(context, validateOptionalKubeconfig(kubeconfigPath))
-    const res = await core.listNamespacedEvent(validateNamespace(namespace))
-    return [...res.body.items]
+    const res = await core.listNamespacedEvent({ namespace: validateNamespace(namespace) })
+    return [...res.items]
       .sort((a, b) => {
         const ta = a.lastTimestamp ? new Date(a.lastTimestamp as unknown as string).getTime() : 0
         const tb = b.lastTimestamp ? new Date(b.lastTimestamp as unknown as string).getTime() : 0
@@ -282,7 +281,7 @@ export function registerK8sResourceHandlers(): void {
     'service', 'ingress', 'configmap', 'secret', 'job', 'cronjob', 'node',
   ])
 
-  ipcMain.handle('k8s:resourceDetail', async (_e, context: unknown, namespace: unknown, kind: unknown, name: unknown, kubeconfigPath?: unknown) => {
+  handleK8s('k8s:resourceDetail', async (_e, context: unknown, namespace: unknown, kind: unknown, name: unknown, kubeconfigPath?: unknown) => {
     if (typeof kind !== 'string' || !ALLOWED_KINDS.has(kind)) {
       throw new ValidationError(`Unknown resource kind: ${String(kind)}`)
     }
@@ -290,20 +289,21 @@ export function registerK8sResourceHandlers(): void {
     const safeName = validateResourceName(name)
     const safeNs = kind === 'node' ? '' : validateNamespace(namespace)
 
+    const target = { name: safeName, namespace: safeNs }
     const reads: Record<string, () => Promise<unknown>> = {
-      pod:          () => core.readNamespacedPod(safeName, safeNs).then(r => r.body),
-      deployment:   () => apps.readNamespacedDeployment(safeName, safeNs).then(r => r.body),
-      statefulset:  () => apps.readNamespacedStatefulSet(safeName, safeNs).then(r => r.body),
-      daemonset:    () => apps.readNamespacedDaemonSet(safeName, safeNs).then(r => r.body),
-      replicaset:   () => apps.readNamespacedReplicaSet(safeName, safeNs).then(r => r.body),
-      service:      () => core.readNamespacedService(safeName, safeNs).then(r => r.body),
-      ingress:      () => networking.readNamespacedIngress(safeName, safeNs).then(r => r.body),
-      configmap:    () => core.readNamespacedConfigMap(safeName, safeNs).then(r => r.body),
-      job:          () => batch.readNamespacedJob(safeName, safeNs).then(r => r.body),
-      cronjob:      () => batch.readNamespacedCronJob(safeName, safeNs).then(r => r.body),
-      node:         () => core.readNode(safeName).then(r => r.body),
+      pod:          () => core.readNamespacedPod(target),
+      deployment:   () => apps.readNamespacedDeployment(target),
+      statefulset:  () => apps.readNamespacedStatefulSet(target),
+      daemonset:    () => apps.readNamespacedDaemonSet(target),
+      replicaset:   () => apps.readNamespacedReplicaSet(target),
+      service:      () => core.readNamespacedService(target),
+      ingress:      () => networking.readNamespacedIngress(target),
+      configmap:    () => core.readNamespacedConfigMap(target),
+      job:          () => batch.readNamespacedJob(target),
+      cronjob:      () => batch.readNamespacedCronJob(target),
+      node:         () => core.readNode({ name: safeName }),
       secret:       async () => {
-        const s = (await core.readNamespacedSecret(safeName, safeNs)).body
+        const s = await core.readNamespacedSecret(target)
         if (s.data) {
           const redacted: Record<string, string> = {}
           for (const k of Object.keys(s.data)) redacted[k] = '<redacted>'

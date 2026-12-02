@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Plus, Play, Square, Pencil, Trash2, X, ArrowRight, Cable, Globe, Loader2 } from 'lucide-react'
 import { useAppStore, Session } from '../../store'
+import Backdrop from '../Backdrop'
 
 interface TunnelInfo {
   id: string
@@ -321,10 +322,10 @@ function TunnelEditor({ tunnel, sshSessions, onClose, onSaved }: Readonly<{
   }
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.45)' }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+      onDismiss={onClose}
     >
       <form
         onSubmit={save}
@@ -341,10 +342,10 @@ function TunnelEditor({ tunnel, sshSessions, onClose, onSaved }: Readonly<{
         </div>
 
         <div className="px-5 py-4 space-y-4">
-          <div>
-            <label className="font-['Plus_Jakarta_Sans'] text-[10px] uppercase tracking-wider font-semibold block mb-2" style={{ color: 'var(--nox-text-3)' }}>
+          <fieldset>
+            <legend className="font-['Plus_Jakarta_Sans'] text-[10px] uppercase tracking-wider font-semibold block mb-2" style={{ color: 'var(--nox-text-3)' }}>
               Tunnel Type
-            </label>
+            </legend>
             <div className="grid grid-cols-3 gap-2">
               {(Object.keys(TYPE_META) as TunnelInfo['type'][]).map(t => (
                 <button
@@ -363,7 +364,7 @@ function TunnelEditor({ tunnel, sshSessions, onClose, onSaved }: Readonly<{
             <p className="font-['Inter'] text-[11px] mt-1.5" style={{ color: 'var(--nox-text-2)' }}>
               {TYPE_META[form.type].description}
             </p>
-          </div>
+          </fieldset>
 
           <Field label="SSH Connection">
             <select
@@ -445,7 +446,7 @@ function TunnelEditor({ tunnel, sshSessions, onClose, onSaved }: Readonly<{
           </button>
         </div>
       </form>
-    </div>
+    </Backdrop>
   )
 }
 

@@ -13,6 +13,7 @@ import { probeConnection } from './connectionProbe'
 import { useK8sContexts } from './useK8sContexts'
 import TypeSelector from './TypeSelector'
 import ConfigForm from './ConfigForm'
+import Backdrop from '../Backdrop'
 
 type Step = 'type' | 'config'
 
@@ -20,7 +21,7 @@ interface Props {
   onClose: () => void
 }
 
-export default function AddConnectionModal({ onClose }: Props) {
+export default function AddConnectionModal({ onClose }: Readonly<Props>) {
   const { addSession, sessions, editingConnectionId, setEditingConnectionId, pendingConnectionGroup, setPendingConnectionGroup } = useAppStore()
   const [step, setStep] = useState<Step>('type')
   const [selectedType, setSelectedType] = useState<ConnectionType>('ssh')
@@ -279,11 +280,11 @@ export default function AddConnectionModal({ onClose }: Props) {
   }
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.5)' }}
-      onClick={e => { if (e.target === e.currentTarget) handleClose() }}
-      onKeyDown={e => { if (e.key === 'Escape') handleClose() }}
+      onDismiss={handleClose}
+      dismissOnEscape
     >
       <div
         className="rounded-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
@@ -443,7 +444,7 @@ export default function AddConnectionModal({ onClose }: Props) {
           )}
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }
 

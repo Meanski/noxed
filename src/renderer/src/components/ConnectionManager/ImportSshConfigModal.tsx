@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { X, FileDown, Check, Loader2, Key, Terminal } from 'lucide-react'
 import { useAppStore } from '../../store'
+import Backdrop from '../Backdrop'
 
 interface SshConfigHost {
   alias: string
@@ -15,7 +16,7 @@ interface Props {
   onClose: () => void
 }
 
-export default function ImportSshConfigModal({ onClose }: Props) {
+export default function ImportSshConfigModal({ onClose }: Readonly<Props>) {
   const sessions = useAppStore(s => s.sessions)
   const addSession = useAppStore(s => s.addSession)
   const updateSession = useAppStore(s => s.updateSession)
@@ -101,10 +102,10 @@ export default function ImportSshConfigModal({ onClose }: Props) {
   }
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.45)' }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+      onDismiss={onClose}
     >
       <div
         className="w-[480px] max-h-[70vh] flex flex-col rounded-xl overflow-hidden animate-slide-up"
@@ -219,6 +220,6 @@ export default function ImportSshConfigModal({ onClose }: Props) {
           </button>
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }

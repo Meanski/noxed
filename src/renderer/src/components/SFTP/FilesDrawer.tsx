@@ -14,7 +14,7 @@ interface Props {
   onClose: () => void
 }
 
-export default function FilesDrawer({ tab, onClose }: Props) {
+export default function FilesDrawer({ tab, onClose }: Readonly<Props>) {
   const addNotification = useAppStore((s) => s.addNotification)
   const openEditorTab = useAppStore((s) => s.openEditorTab)
   const session = useAppStore(selectSession(tab.sessionId))

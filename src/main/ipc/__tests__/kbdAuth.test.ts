@@ -93,7 +93,7 @@ describe('sanitizeServerText', () => {
   })
 
   it('removes bidi overrides that could disguise a prompt', () => {
-    expect(sanitizeServerText('pass‮word', 50)).toBe('pass word')
+    expect(sanitizeServerText('pass\u202eword', 50)).toBe('pass word')
     expect(sanitizeServerText('x⁦y⁩', 50)).toBe('x y')
   })
 

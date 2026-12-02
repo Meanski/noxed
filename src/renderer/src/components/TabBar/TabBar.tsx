@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { LayoutDashboard, List, Settings, Terminal, Boxes, Database, FolderOpen, X, Layers, Plus, FileCode, Monitor, Cable, TerminalSquare } from 'lucide-react'
 import { useAppStore, Tab } from '../../store'
+import Backdrop from '../Backdrop'
 
 export default function TabBar() {
   const { tabs, activeTabId, setActiveTab, closeTab, reorderTabs, setShowCommandPalette } = useAppStore()
@@ -101,10 +102,10 @@ export default function TabBar() {
 
 function CloseConfirmDialog({ tabLabel, unsavedEdits, onConfirm, onCancel }: Readonly<{ tabLabel: string; unsavedEdits?: boolean; onConfirm: () => void; onCancel: () => void }>) {
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-      onClick={e => { if (e.target === e.currentTarget) onCancel() }}
-      onKeyDown={e => { if (e.key === 'Escape') onCancel() }}
+      onDismiss={onCancel}
+      dismissOnEscape
     >
       <div
         className="rounded-lg shadow-xl max-w-sm w-full mx-4 p-5"
@@ -139,7 +140,7 @@ function CloseConfirmDialog({ tabLabel, unsavedEdits, onConfirm, onCancel }: Rea
           </button>
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }
 
@@ -179,15 +180,15 @@ function TabPill({ tab, active, draggable, isDragging, isDropTarget, onActivate,
   onDragOver: (e: React.DragEvent) => void
   onDrop: () => void
 }>) {
+  const closable = tab.view !== 'dashboard'
   return (
-    <button
-      onClick={onActivate}
+    <div
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragOver={onDragOver}
       onDrop={onDrop}
-      className="group relative flex items-center gap-1.5 px-3 h-full text-xs flex-shrink-0 max-w-[200px] transition-colors"
+      className="group relative flex items-center h-full text-xs flex-shrink-0 max-w-[200px] transition-colors"
       style={{
         color: active ? 'var(--nox-text)' : 'var(--nox-text-2)',
         background: active ? 'var(--nox-bg)' : 'transparent',
@@ -201,39 +202,45 @@ function TabPill({ tab, active, draggable, isDragging, isDropTarget, onActivate,
       onMouseEnter={e => { if (!active) (e.currentTarget as HTMLElement).style.background = 'var(--nox-sidebar)' }}
       onMouseLeave={e => { if (!active) (e.currentTarget as HTMLElement).style.background = 'transparent' }}
     >
-      {tabIcon(tab.view, active)}
+      <button
+        type="button"
+        onClick={onActivate}
+        className={`flex items-center gap-1.5 h-full min-w-0 pl-3 ${closable ? 'pr-1.5' : 'pr-3'}`}
+      >
+        {tabIcon(tab.view, active)}
 
-      <span className="truncate min-w-0 font-['Inter']" style={{ maxWidth: 140, fontSize: 12 }}>
-        {tab.label}
-      </span>
+        <span className="truncate min-w-0 font-['Inter']" style={{ maxWidth: 140, fontSize: 12 }}>
+          {tab.label}
+        </span>
 
-      {tab.status === 'connecting' && (
-        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#3B5CCC] animate-pulse" />
-      )}
-      {tab.status === 'connected' && tab.view === 'terminal' && (
-        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#10B981]" />
-      )}
-      {tab.view === 'k8s' && tab.status === 'connected' && (
-        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#8B5CF6]" />
-      )}
-      {tab.status === 'error' && (
-        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#EF4444]" />
-      )}
-      {tab.view === 'editor' && tab.isDirty && (
-        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#fbbf24]" title="Unsaved changes" />
-      )}
+        {tab.status === 'connecting' && (
+          <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#3B5CCC] animate-pulse" />
+        )}
+        {tab.status === 'connected' && tab.view === 'terminal' && (
+          <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#10B981]" />
+        )}
+        {tab.view === 'k8s' && tab.status === 'connected' && (
+          <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#8B5CF6]" />
+        )}
+        {tab.status === 'error' && (
+          <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#EF4444]" />
+        )}
+        {tab.view === 'editor' && tab.isDirty && (
+          <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#fbbf24]" title="Unsaved changes" />
+        )}
+      </button>
 
-      {tab.view !== 'dashboard' && (
-        <span
-          role="button"
+      {closable && (
+        <button
+          type="button"
+          aria-label={`Close ${tab.label}`}
           onClick={onClose}
-          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClose(e as unknown as React.MouseEvent) } }}
-          className="w-4 h-4 flex items-center justify-center rounded transition-colors opacity-0 group-hover:opacity-100 flex-shrink-0 hover:bg-[#E5E7EB]"
+          className="w-4 h-4 mr-3 flex items-center justify-center rounded transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex-shrink-0 hover:bg-[#E5E7EB]"
           style={{ color: 'var(--nox-text-3)' }}
         >
           <X size={9} />
-        </span>
+        </button>
       )}
-    </button>
+    </div>
   )
 }

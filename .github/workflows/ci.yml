@@ -32,9 +32,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Only what ships: build-tool advisories can't always be fixed from here,
+      # and `npm audit` (without --omit=dev) still lists them.
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Run tests with coverage
         run: npm run test:coverage
 
+      # sonar.qualitygate.wait (sonar-project.properties) makes this step fail
+      # when the quality gate does.
       - name: Run SonarQube scan
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: SonarSource/sonarqube-scan-action@v5
@@ -45,7 +55,8 @@ jobs:
   badges:
     name: Refresh badges
     needs: test-and-sonarqube
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Also after a failed gate, so the badges show it rather than the last pass.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

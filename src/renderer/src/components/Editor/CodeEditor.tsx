@@ -28,7 +28,7 @@ interface CodeEditorProps {
   readOnly?: boolean
 }
 
-export default function CodeEditor({ value, filename, onChange, onSave, readOnly }: CodeEditorProps) {
+export default function CodeEditor({ value, filename, onChange, onSave, readOnly }: Readonly<CodeEditorProps>) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const langCompartment = useRef(new Compartment())

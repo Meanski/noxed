@@ -6,6 +6,33 @@ import { withRequest, withoutRequest } from '../../lib/requestQueue'
 
 type KeyboardAuthRequest = Parameters<Parameters<Window['api']['kbdAuth']['onPrompt']>[0]>[0]
 
+interface PromptFieldProps {
+  label: string
+  /** Whether the server asked for the answer to be shown as typed. */
+  echo: boolean
+  value: string
+  onChange: (value: string) => void
+  initialFocus: boolean
+}
+
+function PromptField({ label, echo, value, onChange, initialFocus }: Readonly<PromptFieldProps>) {
+  return (
+    <label className="block">
+      <span className="block text-[11px] mb-1 break-words" style={{ color: 'var(--nox-text-2)' }}>{label}</span>
+      <input
+        type={echo ? 'text' : 'password'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete={echo ? 'off' : 'one-time-code'}
+        spellCheck={false}
+        data-autofocus={initialFocus ? '' : undefined}
+        className="w-full px-2.5 py-1.5 rounded-md text-[12.5px] font-['JetBrains_Mono'] outline-none"
+        style={{ background: 'var(--nox-sidebar)', color: 'var(--nox-text)', border: '1px solid var(--nox-border)' }}
+      />
+    </label>
+  )
+}
+
 interface PromptFormProps {
   request: KeyboardAuthRequest
   onSubmit: (answers: string[]) => void
@@ -17,6 +44,12 @@ function PromptForm({ request, onSubmit, onCancel }: Readonly<PromptFormProps>) 
   const formId = useId()
   const [answers, setAnswers] = useState<string[]>(() => request.prompts.map(() => ''))
   const target = `${request.username}@${hostWithPort(request.host, request.port)}`
+
+  // A server's prompts have no ids of their own; their order is their identity.
+  const fields = request.prompts.map((prompt, position) => ({ ...prompt, position, id: `${request.requestId}:${position}` }))
+  const setAnswer = (position: number, value: string): void => {
+    setAnswers((prev) => prev.map((answer, at) => (at === position ? value : answer)))
+  }
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -40,22 +73,15 @@ function PromptForm({ request, onSubmit, onCancel }: Readonly<PromptFormProps>) 
       {request.name && <p className="font-medium break-words" style={{ color: 'var(--nox-text)' }}>{request.name}</p>}
       {request.instructions && <p className="whitespace-pre-wrap break-words">{request.instructions}</p>}
       <form id={formId} onSubmit={submit} className="space-y-3">
-        {request.prompts.map((p, i) => (
-          <label key={i} className="block">
-            <span className="block text-[11px] mb-1 break-words" style={{ color: 'var(--nox-text-2)' }}>
-              {p.prompt || `Answer ${i + 1}`}
-            </span>
-            <input
-              type={p.echo ? 'text' : 'password'}
-              value={answers[i]}
-              onChange={(e) => setAnswers((prev) => prev.map((a, j) => (j === i ? e.target.value : a)))}
-              autoComplete={p.echo ? 'off' : 'one-time-code'}
-              spellCheck={false}
-              data-autofocus={i === 0 ? '' : undefined}
-              className="w-full px-2.5 py-1.5 rounded-md text-[12.5px] font-['JetBrains_Mono'] outline-none"
-              style={{ background: 'var(--nox-sidebar)', color: 'var(--nox-text)', border: '1px solid var(--nox-border)' }}
-            />
-          </label>
+        {fields.map((field) => (
+          <PromptField
+            key={field.id}
+            label={field.prompt || `Answer ${field.position + 1}`}
+            echo={field.echo}
+            value={answers[field.position]}
+            onChange={(value) => setAnswer(field.position, value)}
+            initialFocus={field.position === 0}
+          />
         ))}
       </form>
       <p className="text-[11px]">A wrong answer ends this login; noxed won&apos;t retry it on its own.</p>

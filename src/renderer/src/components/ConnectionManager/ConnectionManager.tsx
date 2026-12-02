@@ -269,7 +269,7 @@ export default function ConnectionManager() {
                 {filtered.map((conn, i) => {
                   const color = conn.color ?? typeColor[conn.type ?? 'ssh'] ?? '#3B5CCC'
                   const isConnected = connectedIds.has(conn.id)
-                  const tags = conn.tags ?? []
+                  const tags = [...new Set(conn.tags ?? [])]
                   const connType = conn.type ?? 'ssh'
                   return (
                     <tr
@@ -313,9 +313,9 @@ export default function ConnectionManager() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1.5">
-                          {tags.map((tag, j) => (
+                          {tags.map((tag) => (
                             <span
-                              key={j}
+                              key={tag}
                               className="font-['Inter'] text-[10px] px-2 py-0.5 rounded"
                               style={{ background: 'var(--nox-sidebar)', color: 'var(--nox-text-2)' }}
                             >

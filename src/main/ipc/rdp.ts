@@ -71,7 +71,7 @@ export function isValidInputLine(line: unknown): line is string {
 // null when there is nothing to send or it is over the cap. Windows expects
 // CRLF line ends in CF_UNICODETEXT; NULs would cut the text short remotely.
 export function encodeClipboardCommand(text: string): Buffer | null {
-  const bytes = Buffer.from(text.replace(/\0/g, '').replace(/\r?\n/g, '\r\n'), 'utf8')
+  const bytes = Buffer.from(text.replaceAll('\0', '').replaceAll(/\r?\n/g, '\r\n'), 'utf8')
   if (bytes.length === 0 || bytes.length > MAX_CLIPBOARD_BYTES) return null
   return Buffer.concat([Buffer.from(`ct ${bytes.length}\n`, 'ascii'), bytes])
 }
@@ -85,7 +85,7 @@ export function decodeRemoteClipboard(bytes: Buffer, platform: NodeJS.Platform):
   } catch {
     return null // not UTF-8: the sidecar always sends UTF-8, so this is corruption
   }
-  return platform === 'win32' ? text : text.replace(/\r\n/g, '\n')
+  return platform === 'win32' ? text : text.replaceAll('\r\n', '\n')
 }
 
 function sidecarPath(): string {
@@ -185,8 +185,8 @@ function resyncToMagic(id: string, entry: RdpSession): boolean {
   if (idx === -1) {
     // No magic anywhere; keep the trailing bytes that might be a split magic.
     if (entry.buffer.length > 3) {
-      logStray(id, entry, entry.buffer.subarray(0, entry.buffer.length - 3))
-      entry.buffer = entry.buffer.subarray(entry.buffer.length - 3)
+      logStray(id, entry, entry.buffer.subarray(0, -3))
+      entry.buffer = entry.buffer.subarray(-3)
     }
     return false
   }
@@ -237,56 +237,57 @@ function parseFrameHeader(buffer: Buffer): FrameHeader | null {
   return { descW, descH, x, y, w, h, dataLen }
 }
 
+// Each consume* takes one message off the front of the buffer. They return
+// false when the buffer has to wait for more bytes.
+function consumeFrame(id: string, entry: RdpSession): boolean {
+  if (entry.buffer.length < FRAME_HEADER_BYTES) return false
+  const header = parseFrameHeader(entry.buffer)
+  if (!header) return resyncToMagic(id, entry)
+  const total = FRAME_HEADER_BYTES + header.dataLen
+  if (entry.buffer.length < total) return false
+  if (!entry.sender.isDestroyed()) {
+    // Copy out: the backing buffer is about to be sliced/reused.
+    const { descW, descH, x, y, w, h } = header
+    const pixels = Buffer.from(entry.buffer.subarray(FRAME_HEADER_BYTES, total))
+    entry.sender.send('rdp:frame', id, { descW, descH, x, y, w, h, pixels })
+  }
+  entry.buffer = entry.buffer.subarray(total)
+  return true
+}
+
+function consumeClipboard(id: string, entry: RdpSession): boolean {
+  if (entry.buffer.length < CLIP_HEADER_BYTES) return false
+  const len = entry.buffer.readUInt32LE(4)
+  // An out-of-range length is either a desync or a sidecar breaking the
+  // cap; never buffer toward it.
+  if (len === 0 || len > MAX_CLIPBOARD_BYTES) return resyncToMagic(id, entry)
+  const total = CLIP_HEADER_BYTES + len
+  if (entry.buffer.length < total) return false
+  const text = decodeRemoteClipboard(entry.buffer.subarray(CLIP_HEADER_BYTES, total), process.platform)
+  entry.buffer = entry.buffer.subarray(total)
+  if (text === null) {
+    console.error(`[rdp] ${id}: dropped clipboard text that was not valid UTF-8`)
+    return true
+  }
+  entry.lastClipboard = text
+  clipboard.writeText(text).catch((err: unknown) => {
+    console.error(`[rdp] ${id}: could not write the local clipboard: ${toMessage(err)}`)
+  })
+  return true
+}
+
+function consumeMessage(id: string, entry: RdpSession): boolean {
+  if (entry.buffer.length < 4) return false
+  const magic = entry.buffer.subarray(0, 4)
+  if (magic.equals(FRAME_MAGIC)) return consumeFrame(id, entry)
+  if (magic.equals(CLIP_MAGIC)) return consumeClipboard(id, entry)
+  return resyncToMagic(id, entry)
+}
+
 // Pull every complete message out of the accumulated buffer and act on it.
 function drainStdout(id: string, entry: RdpSession): void {
   for (;;) {
-    if (entry.buffer.length < 4) return
-    const magic = entry.buffer.subarray(0, 4)
-
-    if (magic.equals(FRAME_MAGIC)) {
-      if (entry.buffer.length < FRAME_HEADER_BYTES) return
-      const header = parseFrameHeader(entry.buffer)
-      if (!header) {
-        if (!resyncToMagic(id, entry)) return
-        continue
-      }
-      const total = FRAME_HEADER_BYTES + header.dataLen
-      if (entry.buffer.length < total) return // wait for more chunks
-      if (!entry.sender.isDestroyed()) {
-        // Copy out: the backing buffer is about to be sliced/reused.
-        const { descW, descH, x, y, w, h } = header
-        const pixels = Buffer.from(entry.buffer.subarray(FRAME_HEADER_BYTES, total))
-        entry.sender.send('rdp:frame', id, { descW, descH, x, y, w, h, pixels })
-      }
-      entry.buffer = entry.buffer.subarray(total)
-      continue
-    }
-
-    if (magic.equals(CLIP_MAGIC)) {
-      if (entry.buffer.length < CLIP_HEADER_BYTES) return
-      const len = entry.buffer.readUInt32LE(4)
-      // An out-of-range length is either a desync or a sidecar breaking the
-      // cap; never buffer toward it.
-      if (len === 0 || len > MAX_CLIPBOARD_BYTES) {
-        if (!resyncToMagic(id, entry)) return
-        continue
-      }
-      const total = CLIP_HEADER_BYTES + len
-      if (entry.buffer.length < total) return
-      const text = decodeRemoteClipboard(entry.buffer.subarray(CLIP_HEADER_BYTES, total), process.platform)
-      entry.buffer = entry.buffer.subarray(total)
-      if (text === null) {
-        console.error(`[rdp] ${id}: dropped clipboard text that was not valid UTF-8`)
-        continue
-      }
-      entry.lastClipboard = text
-      clipboard.writeText(text).catch((err: unknown) => {
-        console.error(`[rdp] ${id}: could not write the local clipboard: ${toMessage(err)}`)
-      })
-      continue
-    }
-
-    if (!resyncToMagic(id, entry)) return
+    if (!consumeMessage(id, entry)) return
   }
 }
 

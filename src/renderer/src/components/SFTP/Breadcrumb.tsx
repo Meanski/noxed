@@ -22,7 +22,7 @@ export default function Breadcrumb({ segments, onNavigate }: Readonly<{
         /
       </button>
       {segments.map((seg, i) => (
-        <span key={i} className="flex items-center gap-0 min-w-0">
+        <span key={segments.slice(0, i + 1).join('/')} className="flex items-center gap-0 min-w-0">
           {i < segments.length - 1 ? (
             <>
               <button

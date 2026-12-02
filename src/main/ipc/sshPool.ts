@@ -245,7 +245,7 @@ export async function openJumpThroughShared(jumpHostId: string, destHost: string
  */
 export function resetSharedConnection(sessionId: string): void {
   failures.delete(sessionId)
-  for (const entry of [...entries.values()]) {
+  for (const entry of entries.values()) {
     if (entry.sessionId !== sessionId) continue
     entries.delete(entry.key)
     entry.detached = true
@@ -254,7 +254,7 @@ export function resetSharedConnection(sessionId: string): void {
 }
 
 export function disposeSharedConnections(): void {
-  for (const entry of [...entries.values()]) {
+  for (const entry of entries.values()) {
     try {
       closeEntry(entry)
     } catch (err) {

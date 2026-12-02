@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { X, ChevronDown } from 'lucide-react'
+import Backdrop from '../Backdrop'
 
 interface Props {
   context: string
@@ -13,7 +14,7 @@ interface Props {
   onClose: () => void
 }
 
-export default function PodExecModal({ context, namespace, pod, containers, kubeconfigPath, onClose }: Props) {
+export default function PodExecModal({ context, namespace, pod, containers, kubeconfigPath, onClose }: Readonly<Props>) {
   const [container, setContainer] = useState(containers[0] ?? '')
   const [connecting, setConnecting] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -135,10 +136,10 @@ export default function PodExecModal({ context, namespace, pod, containers, kube
   }
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+      onDismiss={onClose}
     >
       <div
         className="w-[860px] max-w-[95vw] h-[75vh] flex flex-col rounded-xl overflow-hidden shadow-2xl"
@@ -204,6 +205,6 @@ export default function PodExecModal({ context, namespace, pod, containers, kube
         {/* Terminal */}
         <div ref={containerRef} className="flex-1 overflow-hidden p-2" style={{ background: '#0c0b0f' }} />
       </div>
-    </div>
+    </Backdrop>
   )
 }

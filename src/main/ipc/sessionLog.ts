@@ -27,6 +27,42 @@ export function defaultLogDir(): string {
 
 type StripState = 'text' | 'esc' | 'escIntermediate' | 'csi' | 'string' | 'stringEsc'
 
+// OSC, DCS, SOS, PM and APC open a string that runs to its terminator; each
+// has an 8-bit form and an `ESC x` form.
+const C1_STRING_INTRODUCERS = new Set([0x9d, 0x90, 0x98, 0x9e, 0x9f])
+const ESC_STRING_INTRODUCERS = new Set([0x5d, 0x50, 0x58, 0x5e, 0x5f])
+
+function isLoggable(code: number): boolean {
+  if (code === 0x0a || code === 0x09) return true
+  return code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f)
+}
+
+function sequenceStart(code: number): StripState {
+  if (code === 0x1b) return 'esc'
+  if (code === 0x9b) return 'csi'
+  return C1_STRING_INTRODUCERS.has(code) ? 'string' : 'text'
+}
+
+const SEQUENCE_STEPS: Record<Exclude<StripState, 'text'>, (code: number) => StripState> = {
+  esc: (code) => {
+    if (code === 0x5b) return 'csi'
+    if (ESC_STRING_INTRODUCERS.has(code)) return 'string'
+    if (code >= 0x20 && code <= 0x2f) return 'escIntermediate'
+    return code === 0x1b ? 'esc' : 'text'
+  },
+  escIntermediate: (code) => (code >= 0x30 && code <= 0x7e ? 'text' : 'escIntermediate'),
+  csi: (code) => {
+    if (code >= 0x40 && code <= 0x7e) return 'text'
+    return code === 0x1b ? 'esc' : 'csi'
+  },
+  // OSC ends with BEL; every string type can end with ST (ESC \ or 0x9c).
+  string: (code) => {
+    if (code === 0x07 || code === 0x9c) return 'text'
+    return code === 0x1b ? 'stringEsc' : 'string'
+  },
+  stringEsc: (code) => (code === 0x5c ? 'text' : 'string'),
+}
+
 /**
  * A stateful ANSI/VT stripper for terminal output that arrives in chunks: a
  * sequence split across two chunks is still removed whole. Keeps printable
@@ -42,43 +78,13 @@ export function createAnsiStripper(): (chunk: string) => string {
     for (const ch of chunk) {
       const code = ch.codePointAt(0) as number
       if (state !== 'text' && ++seqLength > MAX_SEQUENCE_LENGTH) state = 'text'
-      switch (state) {
-        case 'text':
-          if (code === 0x1b) {
-            state = 'esc'
-            seqLength = 0
-          } else if (code === 0x9b) {
-            state = 'csi'
-            seqLength = 0
-          } else if (code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
-            state = 'string'
-            seqLength = 0
-          } else if (code === 0x0a || code === 0x09 || (code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f))) {
-            out += ch
-          }
-          break
-        case 'esc':
-          if (code === 0x5b) state = 'csi'
-          else if (code === 0x5d || code === 0x50 || code === 0x58 || code === 0x5e || code === 0x5f) state = 'string'
-          else if (code >= 0x20 && code <= 0x2f) state = 'escIntermediate'
-          else if (code !== 0x1b) state = 'text'
-          break
-        case 'escIntermediate':
-          if (code >= 0x30 && code <= 0x7e) state = 'text'
-          break
-        case 'csi':
-          if (code >= 0x40 && code <= 0x7e) state = 'text'
-          else if (code === 0x1b) state = 'esc'
-          break
-        case 'string':
-          // OSC ends with BEL; every string type can end with ST (ESC \ or 0x9c).
-          if (code === 0x07 || code === 0x9c) state = 'text'
-          else if (code === 0x1b) state = 'stringEsc'
-          break
-        case 'stringEsc':
-          state = code === 0x5c ? 'text' : 'string'
-          break
+      if (state !== 'text') {
+        state = SEQUENCE_STEPS[state](code)
+        continue
       }
+      state = sequenceStart(code)
+      if (state !== 'text') seqLength = 0
+      else if (isLoggable(code)) out += ch
     }
     return out
   }
@@ -94,6 +100,15 @@ export function logFileName(date: Date, repeat = 0): string {
   return repeat > 0 ? `${stamp}-${repeat + 1}.log` : `${stamp}.log`
 }
 
+function trimSpacesAndDots(text: string): string {
+  const isSpaceOrDot = (ch: string): boolean => ch === '.' || /\s/.test(ch)
+  let start = 0
+  let end = text.length
+  while (start < end && isSpaceOrDot(text[start])) start++
+  while (end > start && isSpaceOrDot(text[end - 1])) end--
+  return text.slice(start, end)
+}
+
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i
 
 /**
@@ -105,9 +120,7 @@ export function connectionFolderName(label: string): string {
   let name = label
     .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
     .replace(/\s+/g, ' ')
-    .replace(/^[\s.]+|[\s.]+$/g, '')
-    .slice(0, MAX_FOLDER_NAME_LENGTH)
-    .replace(/[\s.]+$/, '')
+  name = trimSpacesAndDots(trimSpacesAndDots(name).slice(0, MAX_FOLDER_NAME_LENGTH))
   if (WINDOWS_RESERVED.test(name)) name = `_${name}`
   return name || 'connection'
 }

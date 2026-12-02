@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { ChevronRight, Fingerprint, Hash, KeyRound, ShieldOff } from 'lucide-react'
 import { BiometricVerify, SetPasswordInput, VerifyPinInput, VerifyPasswordInput, SetPinInput } from './AuthCredentialInputs'
+import Backdrop from '../Backdrop'
 
 type AuthMode = 'none' | 'pin' | 'password' | 'biometrics'
 
@@ -131,10 +132,10 @@ export default function ChangeAuthModal({
   }
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}
-      onKeyDown={e => { if (e.key === 'Escape') onClose() }}
+      onDismiss={onClose}
+      dismissOnEscape
     >
       <div
         className="rounded-xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden"
@@ -255,6 +256,6 @@ export default function ChangeAuthModal({
           </button>
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }

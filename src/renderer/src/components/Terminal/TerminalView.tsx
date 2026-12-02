@@ -34,7 +34,7 @@ interface Props {
   tab: Tab
 }
 
-export default function TerminalView({ tab }: Props) {
+export default function TerminalView({ tab }: Readonly<Props>) {
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const searchAddonRef = useRef<SearchAddon | null>(null)

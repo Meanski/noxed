@@ -45,7 +45,7 @@ export interface KbdTarget {
 
 // C0/C1 controls, DEL, and bidi overrides/isolates, which can make a prompt
 // read differently from what it says.
-const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g
+const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
 
 /**
  * Prompt text comes from the server and is untrusted: control characters are
@@ -54,8 +54,8 @@ const UNSAFE_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-�
  */
 export function sanitizeServerText(raw: unknown, maxLength: number, multiline = false): string {
   if (typeof raw !== 'string') return ''
-  let text = raw.replace(/\r\n?/g, '\n').replace(UNSAFE_CHARS, ' ')
-  text = multiline ? text.replace(/\n{3,}/g, '\n\n') : text.replace(/\n/g, ' ')
+  let text = raw.replaceAll(/\r\n?/g, '\n').replaceAll(UNSAFE_CHARS, ' ')
+  text = multiline ? text.replaceAll(/\n{3,}/g, '\n\n') : text.replaceAll('\n', ' ')
   text = text.trim()
   return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text
 }

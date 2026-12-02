@@ -117,7 +117,8 @@ export function createPromptQueue<P extends object, R>({ promptChannel, dismissC
     presenting = true
     // A throw while presenting (e.g. no usable window) counts as dismissed and
     // must not stall the queue.
-    new Promise<PromptOutcome<R>>((resolve) => resolve(present(next.prompt, next.hooks.onOpen)))
+    const attempt = async (): Promise<PromptOutcome<R>> => present(next.prompt, next.hooks.onOpen)
+    attempt()
       .catch((): PromptOutcome<R> => ({ answered: false, reason: 'dismissed' }))
       .then((outcome) => {
         presenting = false

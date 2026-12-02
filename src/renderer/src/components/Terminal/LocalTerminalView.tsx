@@ -17,7 +17,7 @@ interface Props {
   tab: Tab
 }
 
-export default function LocalTerminalView({ tab }: Props) {
+export default function LocalTerminalView({ tab }: Readonly<Props>) {
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)

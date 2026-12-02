@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { X, RefreshCw, Download, Search, ChevronDown, Play, Square } from 'lucide-react'
+import Backdrop from '../Backdrop'
 
 interface Props {
   context: string
@@ -12,7 +13,7 @@ interface Props {
 
 const TAIL_OPTIONS = [100, 200, 500, 1000, 5000]
 
-export default function PodLogsModal({ context, namespace, pod, containers, kubeconfigPath, onClose }: Props) {
+export default function PodLogsModal({ context, namespace, pod, containers, kubeconfigPath, onClose }: Readonly<Props>) {
   const [container, setContainer] = useState(containers[0] ?? '')
   const [tailLines, setTailLines] = useState(500)
   const [logs, setLogs] = useState('')
@@ -115,10 +116,10 @@ export default function PodLogsModal({ context, namespace, pod, containers, kube
     : logs
 
   return (
-    <div
+    <Backdrop
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.6)' }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+      onDismiss={onClose}
     >
       <div
         className="w-[900px] max-w-[95vw] h-[80vh] flex flex-col rounded-xl overflow-hidden shadow-2xl"
@@ -278,11 +279,11 @@ export default function PodLogsModal({ context, namespace, pod, containers, kube
           {streaming && (
             <span className="flex items-center gap-1.5 font-['Inter'] text-[11px]" style={{ color: '#10B981' }}>
               <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-              Streaming
+              <span>Streaming</span>
             </span>
           )}
         </div>
       </div>
-    </div>
+    </Backdrop>
   )
 }

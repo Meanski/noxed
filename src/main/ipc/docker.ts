@@ -1,7 +1,7 @@
 import { ipcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { Client, ClientChannel } from 'ssh2'
 import { randomUUID } from 'node:crypto'
-import { execCapture, ManagedSshConnection } from './sshClients'
+import { execCapture, execStream, ManagedSshConnection } from './sshClients'
 import { acquireSessionClient, isChannelRefused, openOnSharedConnection, validateSshSessionId } from './sshPool'
 import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 
@@ -204,12 +204,7 @@ export function registerDockerHandlers(): void {
       : 200
 
     const command = `docker logs --tail ${tail} -f ${container} 2>&1`
-    const { channel, lease } = await openChannel(entry, (client) => new Promise<ClientChannel>((resolve, reject) => {
-      client.exec(command, (err, stream) => {
-        if (err) reject(new ConnectionError(toMessage(err), { cause: err }))
-        else resolve(stream)
-      })
-    }))
+    const { channel, lease } = await openChannel(entry, (client) => execStream(client, command))
     return attachLogStream(event.sender, channel, lease)
   })
 

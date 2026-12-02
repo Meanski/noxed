@@ -132,6 +132,11 @@ interface KeyFile {
   text: string
 }
 
+interface KeyPair {
+  priv?: KeyFile
+  pub?: KeyFile
+}
+
 function describeKey(name: string, priv: KeyFile | undefined, pub: KeyFile | undefined): SshKeyInfo | null {
   const publicKey = pub ? parsePublicKeyFile(pub.text) : null
   const privateKey = priv ? inspectPrivateKey(priv.text) : null
@@ -166,7 +171,17 @@ export async function listKeys(): Promise<SshKeyInfo[]> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw err
   }
-  const groups = new Map<string, { priv?: KeyFile; pub?: KeyFile }>()
+  const keys: SshKeyInfo[] = []
+  for (const [name, group] of await groupKeyFiles(names)) {
+    const info = describeKey(name, group.priv, group.pub)
+    if (info) keys.push(info)
+  }
+  return keys.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Pairs each private key file with its `.pub`, by name. */
+async function groupKeyFiles(names: string[]): Promise<Map<string, KeyPair>> {
+  const groups = new Map<string, KeyPair>()
   for (const fileName of names) {
     if (fileName.startsWith('.') || isReservedSshFileName(fileName)) continue
     const file = await readAllowedKeyFile(join(SSH_KEY_DIR, fileName))
@@ -178,12 +193,7 @@ export async function listKeys(): Promise<SshKeyInfo[]> {
     else group.priv = file
     groups.set(name, group)
   }
-  const keys: SshKeyInfo[] = []
-  for (const [name, group] of groups) {
-    const info = describeKey(name, group.priv, group.pub)
-    if (info) keys.push(info)
-  }
-  return keys.sort((a, b) => a.name.localeCompare(b.name))
+  return groups
 }
 
 // Key files are secrets like stored passwords, so every key operation sits

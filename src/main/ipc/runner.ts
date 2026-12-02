@@ -1,10 +1,10 @@
 import { ipcMain, IpcMainInvokeEvent, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
-import type { Client, ClientChannel } from 'ssh2'
-import type { ManagedSshConnection } from './sshClients'
+import type { ClientChannel } from 'ssh2'
+import { execStream, type ManagedSshConnection } from './sshClients'
 import { openOnSharedConnection } from './sshPool'
 import { getSessionById } from './sessions'
-import { ConnectionError, NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
+import { NotFoundError, OwnershipError, ValidationError, toMessage } from './errors'
 
 // Runs one command across several hosts over each host's shared SSH
 // connection, streaming output back per host. The renderer owns presentation; this module
@@ -86,15 +86,6 @@ export function disposeRunsForSender(senderId: number): void {
   for (const [id, run] of runs) {
     if (run.sender.id === senderId) disposeRun(id)
   }
-}
-
-function execStream(client: Client, command: string): Promise<ClientChannel> {
-  return new Promise((resolve, reject) => {
-    client.exec(command, (err, stream) => {
-      if (err) reject(new ConnectionError(toMessage(err), { cause: err }))
-      else resolve(stream)
-    })
-  })
 }
 
 async function runOnHost(run: ActiveRun, runId: string, sessionId: string, command: string): Promise<void> {
