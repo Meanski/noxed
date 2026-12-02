@@ -54,6 +54,14 @@ function signFile(file) {
   // uninstaller as a temporary file, so anything else is signed as an .exe copy.
   const ext = path.extname(file).toLowerCase()
   const work = ext === '.exe' || ext === '.dll' ? file : path.join(tmpdir(), `sign-${randomUUID()}.exe`)
+  // Already-signed files keep their signature: bundled third-party binaries
+  // (node-pty's OpenConsole.exe is signed by Microsoft) and files electron-builder
+  // hands over twice. ssign refuses to sign them again anyway.
+  const existing = signature(file)
+  if (existing.status === 'Valid') {
+    console.log(`left ${path.basename(file)} with its existing signature (${existing.thumbprint})`)
+    return
+  }
   if (work !== file) copyFileSync(file, work)
   try {
     for (let attempt = 1; ; attempt++) {
