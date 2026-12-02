@@ -121,6 +121,13 @@ yourself (below). macOS builds are signed and notarized; on Windows the app and 
 are code-signed, so SmartScreen names the publisher. Installed builds update
 themselves from GitHub Releases.
 
+On Windows you can also install with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add noxed https://github.com/Meanski/noxed
+scoop install noxed
+```
+
 **Linux note:** credentials are stored through `libsecret`, so a keyring
 service (GNOME Keyring or KWallet) must be running. On Debian/Ubuntu:
 `sudo apt install libsecret-1-0`.
