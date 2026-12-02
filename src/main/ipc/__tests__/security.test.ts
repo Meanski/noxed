@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { resolve, normalize } from 'node:path'
 
 // We test isLikelyTextFile directly (pure function, no FS dependency)
-import { blockedShellCommandReason, isLikelyTextFile, isUuid } from '../security'
+import { blockedShellCommandReason, isLikelyTextFile, isSafeExternalUrl, isUuid } from '../security'
 
 // For isAllowedKeyPath, we test the validation logic in isolation
 // since it depends on the filesystem. We extract the pure validation part.
@@ -195,5 +195,25 @@ describe('blockedShellCommandReason', () => {
     'time ls -R ./src',
   ])('allows %j', (cmd) => {
     expect(blockedShellCommandReason(cmd)).toBeNull()
+  })
+})
+
+describe('isSafeExternalUrl', () => {
+  it('allows web and mail links', () => {
+    expect(isSafeExternalUrl('https://noxed.app/download')).toBe(true)
+    expect(isSafeExternalUrl('http://example.com')).toBe(true)
+    expect(isSafeExternalUrl('mailto:me@example.com')).toBe(true)
+  })
+
+  it('refuses local files, network shares and other protocol handlers', () => {
+    for (const url of ['file:///etc/passwd', 'smb://attacker/share', '\\\\attacker\\share', 'javascript:alert(1)', 'vscode://file/x', 'ms-msdt:/id', 'data:text/html,x']) {
+      expect(isSafeExternalUrl(url)).toBe(false)
+    }
+  })
+
+  it('refuses non-strings, garbage and very long links', () => {
+    expect(isSafeExternalUrl(undefined)).toBe(false)
+    expect(isSafeExternalUrl('not a url')).toBe(false)
+    expect(isSafeExternalUrl(`https://example.com/${'a'.repeat(3000)}`)).toBe(false)
   })
 })

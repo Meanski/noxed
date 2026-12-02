@@ -28,6 +28,7 @@ import { registerDatabaseHandlers, disposeDatabaseConnectionsForSender } from '.
 import { registerLocalFsHandlers } from './ipc/localfs'
 import { registerRdpHandlers, disposeRdpSessionsForSender } from './ipc/rdp'
 import { registerHostKeyHandlers } from './ipc/hostKeys'
+import { isSafeExternalUrl } from './ipc/security'
 import { registerKeyFileHandlers } from './ipc/keyFiles'
 import { registerMongoHandlers, disposeMongoClientsForSender } from './ipc/mongo'
 import { registerMcpHandlers, startMcpIfEnabled } from './ipc/mcp/mcp'
@@ -67,8 +68,16 @@ function createWindow(): void {
   })
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    if (isSafeExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+
+  // The window keeps the app's own page: a link that would navigate it away
+  // (and give a remote page the preload API) opens in the browser instead.
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url === win.webContents.getURL()) return
+    event.preventDefault()
+    if (isSafeExternalUrl(url)) void shell.openExternal(url)
   })
 
   // Strip every long-lived per-window resource when the WebContents is gone.

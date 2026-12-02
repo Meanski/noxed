@@ -195,6 +195,23 @@ export function validateHost(host: unknown, label = 'host'): string {
   return trimmed
 }
 
+// Links leave noxed through the OS (shell.openExternal). Terminal output comes
+// from remote servers and can carry OSC 8 hyperlinks with any scheme, so only
+// web and mail links go out: file:, smb: and custom protocol handlers can open
+// local files, leak Windows credentials or start other apps.
+const EXTERNAL_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
+
+/** Whether a URL may be handed to the OS to open. */
+export function isSafeExternalUrl(url: unknown): url is string {
+  if (typeof url !== 'string' || url.length > 2048) return false
+  try {
+    return EXTERNAL_SCHEMES.has(new URL(url).protocol)
+  } catch {
+    // Not a URL at all, so nothing to open.
+    return false
+  }
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 /** Whether an untrusted value is a canonical UUID, as minted by `randomUUID()`. */
