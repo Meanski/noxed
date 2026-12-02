@@ -54,7 +54,7 @@ a { color: inherit; text-decoration: none; }
 .nav-brand svg { width: 30px; height: 30px; border-radius: 8px; }
 .nav-links { display: flex; align-items: center; gap: clamp(14px, 2.5vw, 28px); }
 .nav-links a { font-size: 14px; font-weight: 500; color: var(--text-dim); transition: color 0.2s; }
-.nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--text); }
+.nav-links a:hover, .nav-links a[aria-current] { color: var(--text); }
 .nav-gh {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 7px 15px;
@@ -156,6 +156,39 @@ td { color: var(--text-dim); }
   color: var(--text-dim);
   font-size: 15px;
 }
+
+.aside-link { margin-top: 18px; font-size: 14.5px; }
+
+/* ---------- comparison pages ---------- */
+main.wide { max-width: 1240px; }
+main.wide > h1 { max-width: 900px; }
+main.wide > p, main.wide > ul, main.wide > ol, main.wide > .note { max-width: 780px; }
+.sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+.table-wrap { -webkit-overflow-scrolling: touch; }
+.scroll-hint { display: none; font-size: 13px; color: var(--text-faint); }
+@media (max-width: 760px) { .scroll-hint { display: block; } }
+table.cmp { font-size: 13.5px; }
+table.cmp.wide { min-width: 1120px; }
+table.cmp.wide td { min-width: 72px; }
+table.cmp th, table.cmp td { padding: 10px 8px; }
+table.cmp thead th { font-size: 12.5px; color: var(--text-dim); vertical-align: bottom; }
+table.cmp.wide th[scope="row"], table.cmp.wide thead th:first-child {
+  position: sticky; left: 0; z-index: 1;
+  background: var(--bg);
+  white-space: nowrap;
+}
+table.cmp tr.us th[scope="row"], table.cmp tr.us td { background: #110d22; }
+table.cmp tr.us td { color: var(--text); }
+table.cmp .y { color: var(--violet); }
+table.cmp .n { color: var(--text-faint); }
+table.cmp th[scope="row"] a { color: var(--violet); border-bottom: 1px solid rgba(167, 139, 250, 0.35); }
+table.vs td, table.vs th { width: 37%; }
+table.vs th[scope="row"], table.vs thead th:first-child { width: 26%; }
+@media (max-width: 480px) { table.vs { font-size: 12.5px; } table.vs th, table.vs td { padding: 9px 6px; } }
+.fine { margin-top: 12px; font-size: 13px; color: var(--text-faint) !important; }
 
 .ctas { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
 .btn {
