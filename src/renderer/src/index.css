@@ -113,3 +113,7 @@ html.dark {
 .dark-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255,255,255,0.15);
 }
+
+/* Scrolls without showing a scrollbar (the tab strip) */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
