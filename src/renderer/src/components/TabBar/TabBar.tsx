@@ -80,7 +80,7 @@ export default function TabBar() {
         <button
           onClick={() => setShowCommandPalette(true)}
           title="Open connection (⌘T)"
-          className="flex items-center justify-center w-8 h-full flex-shrink-0 transition-colors"
+          className="flex items-center justify-center w-8 h-full flex-shrink-0 no-drag transition-colors"
           style={{ color: 'var(--nox-text-3)' }}
           onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = 'var(--nox-text)'; (e.currentTarget as HTMLElement).style.background = 'var(--nox-hover)' }}
           onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'var(--nox-text-3)'; (e.currentTarget as HTMLElement).style.background = 'transparent' }}
