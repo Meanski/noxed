@@ -1,5 +1,5 @@
 PackageIdentifier: Meanski.noxed
-PackageVersion: 0.6.3
+PackageVersion: 0.7.0
 InstallerType: nullsoft
 Scope: user
 InstallModes:
@@ -7,10 +7,10 @@ InstallModes:
   - silentWithProgress
 UpgradeBehavior: install
 ProductCode: app.noxed
-ReleaseDate: 2026-12-02
+ReleaseDate: 2026-12-06
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Meanski/noxed/releases/download/v0.6.3/noxed.Setup.0.6.3.exe
-    InstallerSha256: 5926E8C00172B4B8527156CBF37D240F103E7DC1D8A98732F3C519E707B17BAB
+    InstallerUrl: https://github.com/Meanski/noxed/releases/download/v0.7.0/noxed.Setup.0.7.0.exe
+    InstallerSha256: 50FB6A9B9BD9D1B4C5002DB78DFE29F9D1C4569E22E3656B14B7E1816840DDA4
 ManifestType: installer
 ManifestVersion: 1.6.0
