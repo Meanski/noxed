@@ -124,4 +124,19 @@ describe('TabBar', () => {
     fireEvent.click(screen.getByTitle('Open connection (⌘T)'))
     expect(useAppStore.getState().showCommandPalette).toBe(true)
   })
+  it('scrolls the active tab into view and turns a vertical wheel into a sideways scroll', () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const tabs = Array.from({ length: 15 }, (_, n) => makeTab({ id: `t${n}`, view: 'terminal', label: `server-${n}` }))
+    seedStore({ tabs, activeTabId: 't0' })
+    render(<TabBar />)
+
+    scrollIntoView.mockClear()
+    fireEvent.click(screen.getByText('server-14'))
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+
+    const strip = screen.getByText('server-0').closest('[data-tab-id]')!.parentElement!
+    fireEvent.wheel(strip, { deltaY: 120, deltaX: 0 })
+    expect(strip.scrollLeft).toBe(120)
+  })
 })

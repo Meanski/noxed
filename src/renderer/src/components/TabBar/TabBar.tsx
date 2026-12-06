@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { LayoutDashboard, List, Settings, Terminal, Boxes, Database, FolderOpen, X, Layers, Plus, FileCode, Monitor, Cable, TerminalSquare } from 'lucide-react'
 import { useAppStore, Tab } from '../../store'
 import Backdrop from '../Backdrop'
@@ -28,6 +28,7 @@ export default function TabBar() {
   }
 
   const pendingTab = pendingCloseId ? tabs.find(t => t.id === pendingCloseId) : undefined
+  const { stripRef, fadeLeft, fadeRight, onWheel, updateFades } = useTabStripScroll(activeTabId, tabs.length)
 
   return (
     <>
@@ -39,7 +40,13 @@ export default function TabBar() {
           borderBottom: '1px solid var(--nox-border)',
         }}
       >
-        <div className="flex items-stretch flex-1 min-w-0 no-drag overflow-x-hidden">
+        <div
+          ref={stripRef}
+          className="flex items-stretch min-w-0 no-drag overflow-x-auto no-scrollbar"
+          style={{ flex: '0 1 auto', maskImage: fadeMask(fadeLeft, fadeRight), WebkitMaskImage: fadeMask(fadeLeft, fadeRight) }}
+          onWheel={onWheel}
+          onScroll={updateFades}
+        >
           {tabs.filter(tab => !tab.paneOf).map(tab => {
             const draggable = tab.view !== 'dashboard'
             return (
@@ -68,21 +75,21 @@ export default function TabBar() {
               />
             )
           })}
-
-          <button
-            onClick={() => setShowCommandPalette(true)}
-            title="Open connection (⌘T)"
-            className="flex items-center justify-center w-8 h-full flex-shrink-0 transition-colors"
-            style={{ color: 'var(--nox-text-3)' }}
-            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = 'var(--nox-text)'; (e.currentTarget as HTMLElement).style.background = 'var(--nox-hover)' }}
-            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'var(--nox-text-3)'; (e.currentTarget as HTMLElement).style.background = 'transparent' }}
-          >
-            <Plus size={12} />
-          </button>
         </div>
 
+        <button
+          onClick={() => setShowCommandPalette(true)}
+          title="Open connection (⌘T)"
+          className="flex items-center justify-center w-8 h-full flex-shrink-0 transition-colors"
+          style={{ color: 'var(--nox-text-3)' }}
+          onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = 'var(--nox-text)'; (e.currentTarget as HTMLElement).style.background = 'var(--nox-hover)' }}
+          onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = 'var(--nox-text-3)'; (e.currentTarget as HTMLElement).style.background = 'transparent' }}
+        >
+          <Plus size={12} />
+        </button>
+
         <div
-          className="flex-1"
+          className="flex-1 min-w-[40px]"
           onDoubleClick={() => setShowCommandPalette(true)}
           title="Double-click to open a connection"
         />
@@ -144,6 +151,57 @@ function CloseConfirmDialog({ tabLabel, unsavedEdits, onConfirm, onCancel }: Rea
   )
 }
 
+// Tabs shrink from TAB_MAX_WIDTH to their minimum before the strip starts to scroll; the active tab keeps a wider floor so its label stays readable.
+const TAB_MAX_WIDTH = 200
+const TAB_MIN_WIDTH = 110
+const ACTIVE_TAB_MIN_WIDTH = 140
+const FADE_PX = 24
+
+function fadeMask(left: boolean, right: boolean): string | undefined {
+  if (!left && !right) return undefined
+  const start = left ? `transparent 0, black ${FADE_PX}px` : 'black 0'
+  const end = right ? `black calc(100% - ${FADE_PX}px), transparent 100%` : 'black 100%'
+  return `linear-gradient(to right, ${start}, ${end})`
+}
+
+function useTabStripScroll(activeTabId: string | null, tabCount: number) {
+  const stripRef = useRef<HTMLDivElement>(null)
+  const [fadeLeft, setFadeLeft] = useState(false)
+  const [fadeRight, setFadeRight] = useState(false)
+
+  const updateFades = useCallback(() => {
+    const el = stripRef.current
+    if (!el) return
+    setFadeLeft(el.scrollLeft > 1)
+    setFadeRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+  }, [])
+
+  useEffect(() => {
+    const el = stripRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateFades)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [updateFades])
+
+  useEffect(() => {
+    const el = stripRef.current
+    if (!el) return
+    const active = Array.from(el.children).find(
+      (child): child is HTMLElement => child instanceof HTMLElement && child.dataset.tabId === activeTabId,
+    )
+    active?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    updateFades()
+  }, [activeTabId, tabCount, updateFades])
+
+  // A plain mouse wheel only scrolls vertically, and the strip has nothing to scroll that way.
+  const onWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
+  }, [])
+
+  return { stripRef, fadeLeft, fadeRight, onWheel, updateFades }
+}
+
 const VIEW_ICONS: Partial<Record<Tab['view'], { Icon: typeof Terminal; activeColor: string }>> = {
   dashboard: { Icon: LayoutDashboard, activeColor: '#3B5CCC' },
   connections: { Icon: List, activeColor: '#3B5CCC' },
@@ -183,13 +241,16 @@ function TabPill({ tab, active, draggable, isDragging, isDropTarget, onActivate,
   const closable = tab.view !== 'dashboard'
   return (
     <div
+      data-tab-id={tab.id}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragOver={onDragOver}
       onDrop={onDrop}
-      className="group relative flex items-center h-full text-xs flex-shrink-0 max-w-[200px] transition-colors"
+      className="group relative flex items-center h-full text-xs transition-colors"
       style={{
+        flex: `0 1 ${TAB_MAX_WIDTH}px`,
+        minWidth: active ? ACTIVE_TAB_MIN_WIDTH : TAB_MIN_WIDTH,
         color: active ? 'var(--nox-text)' : 'var(--nox-text-2)',
         background: active ? 'var(--nox-bg)' : 'transparent',
         borderRight: '1px solid var(--nox-border)',
@@ -205,11 +266,11 @@ function TabPill({ tab, active, draggable, isDragging, isDropTarget, onActivate,
       <button
         type="button"
         onClick={onActivate}
-        className={`flex items-center gap-1.5 h-full min-w-0 pl-3 ${closable ? 'pr-1.5' : 'pr-3'}`}
+        className={`flex flex-1 items-center gap-1.5 h-full min-w-0 pl-3 ${closable ? 'pr-1.5' : 'pr-3'}`}
       >
         {tabIcon(tab.view, active)}
 
-        <span className="truncate min-w-0 font-['Inter']" style={{ maxWidth: 140, fontSize: 12 }}>
+        <span className="truncate min-w-0 font-['Inter']" style={{ fontSize: 12 }}>
           {tab.label}
         </span>
 
