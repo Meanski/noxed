@@ -189,8 +189,11 @@ export default function MainContent() {
 
         const content = viewContent(tab)
         if (!content) return null
+        // A single stretched grid cell: as a flex item the view would shrink
+        // to its content's width, so a list changed width as it was filtered.
+        const active = tab.id === activeTabId
         return (
-          <div key={tab.id} style={style}>
+          <div key={tab.id} style={{ ...style, display: active ? 'grid' : 'none', gridTemplate: 'minmax(0, 1fr) / minmax(0, 1fr)' }}>
             <TabErrorBoundary>{content}</TabErrorBoundary>
           </div>
         )

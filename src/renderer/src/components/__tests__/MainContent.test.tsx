@@ -84,7 +84,9 @@ describe('MainContent view routing', () => {
     const settings = screen.getByText('stub-settings').parentElement as HTMLElement
     const runner = screen.getByText('stub-runner').parentElement as HTMLElement
     expect(settings.style.display).toBe('none')
-    expect(runner.style.display).toBe('flex')
+    // A stretched grid cell, so the view fills the area whatever its content's width.
+    expect(runner.style.display).toBe('grid')
+    expect(runner.style.gridTemplate).toBe('minmax(0, 1fr) / minmax(0, 1fr)')
   })
 })
 
