@@ -26,6 +26,15 @@ describe('TopBar', () => {
     expect(activeTabId).toBe(tabs.find(t => t.view === 'dashboard')?.id)
   })
 
+  it('hides and shows the sidebar from the toggle beside the search bar', () => {
+    seedStore({ sidebarExpanded: true })
+    render(<TopBar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }))
+    expect(useAppStore.getState().sidebarExpanded).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }))
+    expect(useAppStore.getState().sidebarExpanded).toBe(true)
+  })
+
   it('opens the command palette from the search bar', () => {
     render(<TopBar />)
     const search = screen.getByText(/Search connections/).closest('button') as HTMLElement

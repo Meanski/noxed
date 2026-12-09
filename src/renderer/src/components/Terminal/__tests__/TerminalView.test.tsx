@@ -49,6 +49,7 @@ vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
 
 import TerminalView from '../TerminalView'
 
+const fontLoad = vi.fn().mockResolvedValue([])
 let api: WindowApiMock
 
 function setup(sessionOverrides: Partial<Session> = {}, apiOverrides: Record<string, unknown> = {}): Tab {
@@ -75,7 +76,7 @@ describe('TerminalView', () => {
       disconnect() {}
     }
     Object.defineProperty(document, 'fonts', {
-      value: { ready: Promise.resolve() },
+      value: { ready: Promise.resolve(), load: fontLoad },
       configurable: true,
     })
   })

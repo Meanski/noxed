@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import Settings from '../Settings'
-import { installWindowApi, seedStore } from '../../../__tests__/harness'
+import { installWindowApi, seedStore, makeSession } from '../../../__tests__/harness'
 import { useAppStore } from '../../../store'
 
 type AuthMode = 'none' | 'pin' | 'password' | 'biometrics'
@@ -61,8 +61,10 @@ describe('Settings — General', () => {
 
     fireEvent.click(screen.getByText('Collapsed'))
     await waitFor(() => expect(api.settings.set).toHaveBeenCalledWith('sidebarDefault', 'collapsed'))
+    expect(useAppStore.getState().sidebarExpanded).toBe(false)
     fireEvent.click(screen.getByText('Expanded'))
     await waitFor(() => expect(api.settings.set).toHaveBeenCalledWith('sidebarDefault', 'expanded'))
+    expect(useAppStore.getState().sidebarExpanded).toBe(true)
 
     // Toggle starts on (default true) → click turns it off
     fireEvent.click(within(rowFor('Confirm Before Closing Tabs')).getByRole('button'))
@@ -195,7 +197,7 @@ describe('Settings — About', () => {
 })
 
 describe('Settings — Security', () => {
-  beforeEach(() => seedStore({ notifications: [], updateStatus: null }))
+  beforeEach(() => seedStore({ notifications: [], updateStatus: null, sessions: [makeSession({ id: 'kept' })] }))
 
   it('shows the current lock method, credential count and auto-lock select', async () => {
     const api = setup({ authMode: 'password' })
@@ -222,6 +224,18 @@ describe('Settings — Security', () => {
     fireEvent.click(screen.getByText('Yes, Clear All'))
     await waitFor(() => expect(api.sessions.clearAll).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.queryByText('Clear All Credentials?')).toBeNull())
+    expect(useAppStore.getState().sessions).toEqual([])
+    await waitFor(() => expect(api.sessions.count).toHaveBeenCalledTimes(2))
+  })
+
+  it('reports a failed clear instead of leaving the modal stuck', async () => {
+    const api = setup()
+    api.sessions.clearAll.mockRejectedValueOnce(new Error('keychain unavailable'))
+    await openSecurityTab()
+    fireEvent.click(screen.getByText('Clear All'))
+    fireEvent.click(screen.getByText('Yes, Clear All'))
+    await waitFor(() => expect(screen.queryByText('Clear All Credentials?')).toBeNull())
+    expect(useAppStore.getState().notifications.at(-1)?.message).toBe('keychain unavailable')
   })
 
   it('verifies a password, then walks the two-phase PIN entry', async () => {

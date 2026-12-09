@@ -2,6 +2,7 @@ import { ipcMain, systemPreferences, BrowserWindow } from 'electron'
 import Store from 'electron-store'
 import keytar from 'keytar'
 import { pbkdf2Sync, randomBytes } from 'node:crypto'
+import { getStoredSettings, onSettingChanged } from './settings'
 
 export type AuthMode = 'none' | 'pin' | 'password' | 'biometrics'
 
@@ -78,15 +79,7 @@ function parseTimeoutMs(setting: string): number {
 
 function startAutoLock(): void {
   clearAutoLock()
-  let timeoutMs: number
-  try {
-    const ElectronStore = Store as any
-    const settingsStore = new ElectronStore({ name: 'settings' })
-    const settings = settingsStore.get('settings') as Record<string, unknown> | undefined
-    timeoutMs = parseTimeoutMs((settings?.autoLockTimeout as string) ?? '15 minutes')
-  } catch {
-    timeoutMs = 15 * 60_000
-  }
+  const timeoutMs = parseTimeoutMs(getStoredSettings().autoLockTimeout)
   if (timeoutMs <= 0) return
   _autoLockTimer = setTimeout(() => {
     lock()
@@ -218,6 +211,15 @@ export function registerKeychainHandlers(): void {
   ipcMain.handle('auth:lock', () => {
     lock()
     clearAutoLock()
+  })
+
+  // The renderer reports user input (throttled) so the timeout measures
+  // inactivity rather than time since unlock. Only restarts a running
+  // countdown; it can never unlock.
+  ipcMain.handle('auth:activity', () => resetAutoLockTimer())
+
+  onSettingChanged((key) => {
+    if (key === 'autoLockTimeout') resetAutoLockTimer()
   })
 
   // Change auth mode — requires verifying current credential first

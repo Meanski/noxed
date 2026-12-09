@@ -11,9 +11,16 @@ export default function TabBar() {
   const [dragOverId, setDragOverId] = useState<string | null>(null)
 
   useEffect(() => {
-    window.api.settings.get().then((cfg: any) => {
-      confirmCloseRef.current = cfg.confirmClose ?? true
-    })
+    const load = () => {
+      window.api.settings.get().then((cfg: { confirmClose?: unknown }) => {
+        confirmCloseRef.current = cfg.confirmClose !== false
+      }).catch((err: unknown) => {
+        console.error('[tabs] settings read failed:', err)
+      })
+    }
+    load()
+    window.addEventListener('noxed:settings-changed', load)
+    return () => window.removeEventListener('noxed:settings-changed', load)
   }, [])
 
   const handleClose = (e: React.MouseEvent, tab: Tab) => {

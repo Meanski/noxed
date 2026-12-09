@@ -1,4 +1,4 @@
-import { Moon, Sun, Plus, Search, Download, RefreshCw, RotateCw } from 'lucide-react'
+import { Moon, Sun, Plus, Search, Download, RefreshCw, RotateCw, PanelLeft, PanelLeftClose } from 'lucide-react'
 import { useAppStore } from '../../store'
 
 const nodrag: React.CSSProperties = { WebkitAppRegion: 'no-drag' } as any
@@ -9,7 +9,8 @@ const nodrag: React.CSSProperties = { WebkitAppRegion: 'no-drag' } as any
 const isMac = window.api?.platform === 'darwin'
 
 export default function TopBar() {
-  const { setShowCommandPalette, setShowAddConnection, isDarkMode, toggleDarkMode, openDashboardTab } = useAppStore()
+  const { setShowCommandPalette, setShowAddConnection, isDarkMode, toggleDarkMode, openDashboardTab, sidebarExpanded, setSidebarExpanded } = useAppStore()
+  const sidebarToggleLabel = sidebarExpanded ? 'Hide sidebar' : 'Show sidebar'
 
   return (
     <div
@@ -56,7 +57,17 @@ export default function TopBar() {
       </div>
 
       {/* Search bar – container is draggable, button inside is not */}
-      <div className="flex-1 flex items-center px-4">
+      <div className="flex-1 flex items-center gap-2 px-3">
+        <button
+          onClick={() => setSidebarExpanded(!sidebarExpanded)}
+          title={sidebarToggleLabel}
+          aria-label={sidebarToggleLabel}
+          aria-pressed={sidebarExpanded}
+          className="p-1.5 rounded-md transition-colors hover:bg-[var(--nox-hover)]"
+          style={{ ...nodrag, color: 'var(--nox-text-2)' }}
+        >
+          {sidebarExpanded ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+        </button>
         <button
           onClick={() => setShowCommandPalette(true)}
           className="flex items-center gap-2 rounded-md px-2.5 py-1.5 flex-1 max-w-md transition-colors"

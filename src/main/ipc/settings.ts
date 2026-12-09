@@ -106,6 +106,18 @@ export function getStoredSettings(): AppSettings {
 // validates and creates it.
 const MAIN_ONLY_KEYS = new Set<keyof AppSettings>(['mcpEnabled', 'mcpPort', 'sessionLogDir'])
 
+type SettingChangeListener = (key: string) => void
+const changeListeners = new Set<SettingChangeListener>()
+
+/** For main-process modules that hold state derived from a setting (e.g. a running timer). */
+export function onSettingChanged(listener: SettingChangeListener): void {
+  changeListeners.add(listener)
+}
+
+function notifySettingChanged(key: string): void {
+  for (const listener of changeListeners) listener(key)
+}
+
 /** For main-process modules that own a MAIN_ONLY setting. */
 export function setStoredSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
   settingsStore.set('settings', { ...settingsStore.get('settings'), [key]: value })
@@ -122,6 +134,7 @@ export function registerSettingsHandlers(): void {
     const settings = settingsStore.get('settings')
     ;(settings as any)[key] = value
     settingsStore.set('settings', settings)
+    notifySettingChanged(key)
     return settings
   })
 
@@ -130,6 +143,7 @@ export function registerSettingsHandlers(): void {
     const kept = Object.fromEntries([...MAIN_ONLY_KEYS].map((k) => [k, current[k]]))
     const reset = { ...DEFAULTS, ...kept } as AppSettings
     settingsStore.set('settings', reset)
+    for (const key of KNOWN_KEYS) notifySettingChanged(key)
     return reset
   })
 }

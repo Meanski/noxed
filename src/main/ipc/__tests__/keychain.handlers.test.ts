@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { ipc, storeData, mockState } = vi.hoisted(() => ({
+const { ipc, storeData } = vi.hoisted(() => ({
   ipc: { handlers: new Map<string, (...args: unknown[]) => unknown>() },
   storeData: new Map<string, Map<string, unknown>>(),
-  mockState: { throwOnSettingsStore: false },
 }))
 
 vi.mock('electron', () => ({
@@ -28,9 +27,6 @@ vi.mock('electron-store', () => ({
 
     constructor(opts?: { name?: string; defaults?: Record<string, unknown> }) {
       const name = opts?.name ?? 'config'
-      if (mockState.throwOnSettingsStore && name === 'settings') {
-        throw new Error('settings store unavailable')
-      }
       let data = storeData.get(name)
       if (!data) {
         data = new Map()
@@ -69,8 +65,10 @@ import {
   resetAutoLockTimer,
   type AuthMode,
 } from '../keychain'
+import { registerSettingsHandlers } from '../settings'
 
 registerKeychainHandlers()
+registerSettingsHandlers()
 
 function dataFor(name: string): Map<string, unknown> {
   let data = storeData.get(name)
@@ -125,7 +123,6 @@ beforeEach(async () => {
   // Jump an hour ahead each test so any lockout from a previous test has expired
   now += 60 * 60_000
   vi.setSystemTime(now)
-  mockState.throwOnSettingsStore = false
   dataFor('auth').set('auth', { mode: 'none' })
   dataFor('settings').clear()
   vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([])
@@ -394,10 +391,35 @@ describe('auto-lock', () => {
     expect(isUnlocked()).toBe(false)
   })
 
-  it('falls back to 15 minutes when the settings store is unavailable', async () => {
-    mockState.throwOnSettingsStore = true
+  it('counts the timeout from the last reported activity, not from unlock', async () => {
     await unlock()
-    vi.advanceTimersByTime(15 * 60_000)
+    vi.advanceTimersByTime(10 * 60_000)
+    handler('auth:activity')(makeEvent())
+    vi.advanceTimersByTime(10 * 60_000)
+    expect(isUnlocked()).toBe(true)
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(isUnlocked()).toBe(false)
+  })
+
+  it('reported activity never unlocks a locked app', async () => {
+    handler('auth:activity')(makeEvent())
+    expect(isUnlocked()).toBe(false)
+  })
+
+  it('applies a changed timeout to the running countdown', async () => {
+    dataFor('settings').set('settings', {})
+    await unlock()
+    await handler('settings:set')(makeEvent(), 'autoLockTimeout', '5 minutes')
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(isUnlocked()).toBe(false)
+  })
+
+  it('leaves the countdown alone when an unrelated setting changes', async () => {
+    dataFor('settings').set('settings', {})
+    await unlock()
+    vi.advanceTimersByTime(10 * 60_000)
+    await handler('settings:set')(makeEvent(), 'bellSound', false)
+    vi.advanceTimersByTime(5 * 60_000)
     expect(isUnlocked()).toBe(false)
   })
 
