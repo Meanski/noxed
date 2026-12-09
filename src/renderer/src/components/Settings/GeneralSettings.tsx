@@ -10,6 +10,13 @@ export default function GeneralSettings() {
   const { settings, loaded, update } = useSettings()
   const addNotification = useAppStore(s => s.addNotification)
   const setSessions = useAppStore(s => s.setSessions)
+  const setSidebarExpanded = useAppStore(s => s.setSidebarExpanded)
+
+  // Saved as the startup state, and applied now so the choice is visible.
+  function chooseSidebarDefault(value: 'expanded' | 'collapsed') {
+    update('sidebarDefault', value)
+    setSidebarExpanded(value === 'expanded')
+  }
 
   async function exportConnections() {
     try {
@@ -55,7 +62,7 @@ export default function GeneralSettings() {
 
       <div className="space-y-6">
         <Card label="Display">
-          <Row label="Date Format" description="How dates are displayed throughout the app">
+          <Row label="Date Format" description="How modified dates are shown in the file browser">
             <Select
               options={['YYYY-MM-DD HH:mm', 'DD/MM/YYYY HH:mm', 'MM/DD/YYYY h:mm A', 'Relative (e.g. "2 hours ago")']}
               value={dateFormat}
@@ -63,10 +70,10 @@ export default function GeneralSettings() {
             />
           </Row>
           <Divider />
-          <Row label="Sidebar Default State" description="Whether the sidebar starts expanded or collapsed">
+          <Row label="Sidebar Default State" description="Whether the sidebar is shown or hidden when noxed starts. The button beside the search bar toggles it any time">
             <div className="flex items-center gap-2">
               <button
-                onClick={() => update('sidebarDefault', 'expanded')}
+                onClick={() => chooseSidebarDefault('expanded')}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-md font-['Inter'] text-[11.5px] font-medium transition-colors"
                 style={{
                   background: sidebarDefault === 'expanded' ? '#3B5CCC' : 'transparent',
@@ -77,7 +84,7 @@ export default function GeneralSettings() {
                 Expanded
               </button>
               <button
-                onClick={() => update('sidebarDefault', 'collapsed')}
+                onClick={() => chooseSidebarDefault('collapsed')}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-md font-['Inter'] text-[11.5px] font-medium transition-colors"
                 style={{
                   background: sidebarDefault === 'collapsed' ? '#3B5CCC' : 'transparent',
@@ -96,7 +103,7 @@ export default function GeneralSettings() {
         </Card>
 
         <Card label="Connections">
-          <Row label="Keep Connections Alive" description="How often to ping idle SSH sessions so they stay open. Turn off if your server rate-limits idle traffic">
+          <Row label="Keep Connections Alive" description="How often to ping idle SSH sessions so they stay open. Applies to new connections. Turn off if your server rate-limits idle traffic">
             <Select
               options={['Off', '15 seconds', '30 seconds', '60 seconds']}
               value={sshKeepalive}

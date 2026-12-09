@@ -92,24 +92,51 @@ export const DEFAULT_TERMINAL_BEHAVIOR: TerminalBehavior = {
   resourceAlerts: true,
 }
 
-export function applyTerminalSettings(term: Terminal, behavior: { current: TerminalBehavior }, afterFit?: () => void): void {
-  window.api.settings.get().then((cfg: TerminalSettingsConfig) => {
-    const font = readString(cfg.terminalFont, 'JetBrains Mono')
-    term.options.fontFamily = `"${font}", "SF Mono", Menlo, monospace`
-    term.options.fontSize = readNumber(cfg.terminalFontSize, 14)
-    term.options.scrollback = readNumber(cfg.scrollbackSize, DEFAULT_SCROLLBACK_SIZE)
-    term.options.cursorStyle = parseCursorStyle(readString(cfg.terminalCursorStyle, 'Vertical Bar'))
-    term.options.theme = resolveTerminalTheme(readString(cfg.terminalTheme, 'noxed Dark'))
-    behavior.current = {
+export interface ResolvedTerminalSettings {
+  font: string
+  fontSize: number
+  scrollback: number
+  cursorStyle: 'block' | 'underline' | 'bar'
+  theme: Record<string, string>
+  behavior: TerminalBehavior
+}
+
+export async function readTerminalSettings(): Promise<ResolvedTerminalSettings> {
+  const cfg: TerminalSettingsConfig = await window.api.settings.get()
+  return {
+    font: readString(cfg.terminalFont, 'JetBrains Mono'),
+    fontSize: readNumber(cfg.terminalFontSize, 14),
+    scrollback: readNumber(cfg.scrollbackSize, DEFAULT_SCROLLBACK_SIZE),
+    cursorStyle: parseCursorStyle(readString(cfg.terminalCursorStyle, 'Vertical Bar')),
+    theme: resolveTerminalTheme(readString(cfg.terminalTheme, 'noxed Dark')),
+    behavior: {
       copyOnSelect: cfg.copyOnSelect === true,
       confirmMultilinePaste: cfg.confirmMultilinePaste !== false,
       bellSound: cfg.bellSound !== false,
       resourceAlerts: cfg.resourceAlerts !== false,
-    }
-    document.fonts.ready.then(() => {
-      if (afterFit) afterFit()
-    })
+    },
+  }
+}
+
+/** Everything that doesn't depend on the font being downloaded. */
+export function applyTerminalSettings(term: Terminal, settings: ResolvedTerminalSettings): void {
+  term.options.scrollback = settings.scrollback
+  term.options.cursorStyle = settings.cursorStyle
+  term.options.theme = settings.theme
+}
+
+// Web fonts download on first use, and xterm measures its cell size the
+// moment the option is set: applied early, the grid keeps the fallback
+// font's metrics. A font that fails to load just falls back.
+export async function loadTerminalFont(settings: ResolvedTerminalSettings): Promise<void> {
+  await document.fonts.load(`${settings.fontSize}px "${settings.font}"`).catch((err: unknown) => {
+    console.error(`[terminal] could not load font ${settings.font}:`, err)
   })
+}
+
+export function applyTerminalFont(term: Terminal, settings: ResolvedTerminalSettings): void {
+  term.options.fontFamily = `"${settings.font}", "SF Mono", Menlo, monospace`
+  term.options.fontSize = settings.fontSize
 }
 
 let bellAudioContext: AudioContext | null = null

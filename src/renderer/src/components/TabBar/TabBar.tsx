@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { LayoutDashboard, List, Settings, Terminal, Boxes, Database, FolderOpen, X, Layers, Plus, FileCode, Monitor, Cable, TerminalSquare } from 'lucide-react'
 import { useAppStore, Tab } from '../../store'
 import Backdrop from '../Backdrop'
+import { ipcErrorMessage } from '../../lib/format'
 
 export default function TabBar() {
   const { tabs, activeTabId, setActiveTab, closeTab, reorderTabs, setShowCommandPalette } = useAppStore()
@@ -11,9 +12,16 @@ export default function TabBar() {
   const [dragOverId, setDragOverId] = useState<string | null>(null)
 
   useEffect(() => {
-    window.api.settings.get().then((cfg: any) => {
-      confirmCloseRef.current = cfg.confirmClose ?? true
-    })
+    const load = () => {
+      window.api.settings.get().then((cfg: { confirmClose?: unknown }) => {
+        confirmCloseRef.current = cfg.confirmClose !== false
+      }).catch((err: unknown) => {
+        useAppStore.getState().addNotification({ type: 'error', message: ipcErrorMessage(err, 'Could not read the close-confirmation setting') })
+      })
+    }
+    load()
+    window.addEventListener('noxed:settings-changed', load)
+    return () => window.removeEventListener('noxed:settings-changed', load)
   }, [])
 
   const handleClose = (e: React.MouseEvent, tab: Tab) => {

@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('api', {
     isUnlocked: () => ipcRenderer.invoke('auth:isUnlocked'),
     unlock: (credential?: string) => ipcRenderer.invoke('auth:unlock', credential),
     lock: () => ipcRenderer.invoke('auth:lock'),
+    activity: () => ipcRenderer.invoke('auth:activity'),
     setup: (newMode: string, newCredential?: string, currentCredential?: string) =>
       ipcRenderer.invoke('auth:setup', newMode, newCredential, currentCredential),
     onLocked: (cb: () => void) => {

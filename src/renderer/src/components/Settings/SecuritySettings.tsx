@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { ShieldCheck, Trash2, ChevronRight } from 'lucide-react'
+import { useAppStore } from '../../store'
 import { useSettings } from '../../lib/useSettings'
 import Card from './Card'
 import Row from './Row'
@@ -15,10 +16,16 @@ export default function SecuritySettings({ onClear }: Readonly<{ onClear: () => 
   const [currentMode, setCurrentMode] = useState<'none' | 'pin' | 'password' | 'biometrics' | null>(null)
   const [credentialCount, setCredentialCount] = useState<number | null>(null)
 
+  const sessionCount = useAppStore(s => s.sessions.length)
+
   useEffect(() => {
     window.api.auth.getMode().then(m => setCurrentMode(m))
-    window.api.sessions.count().then(c => setCredentialCount(c))
   }, [])
+
+  // Re-read when connections are added, imported or cleared.
+  useEffect(() => {
+    window.api.sessions.count().then(c => setCredentialCount(c))
+  }, [sessionCount])
 
   if (!loaded) return null
   const autoLockTimeout = settings.autoLockTimeout ?? '15 minutes'

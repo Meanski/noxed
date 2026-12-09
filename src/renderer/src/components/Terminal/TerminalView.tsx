@@ -12,9 +12,10 @@ import HostHeader from './HostHeader'
 import DisconnectedOverlay from './DisconnectedOverlay'
 import { registerStream, unregisterStream, LiveMetrics } from '../../lib/sshDispatch'
 import {
-  DEFAULT_SCROLLBACK_SIZE, resolveTerminalTheme, applyTerminalSettings,
+  DEFAULT_SCROLLBACK_SIZE, resolveTerminalTheme,
   playBellSound, TerminalBehavior, DEFAULT_TERMINAL_BEHAVIOR,
 } from './terminalSettings'
+import { useTerminalSettings } from './useTerminalSettings'
 import { usePasteGuard } from './usePasteGuard'
 import { useSessionRecording } from './useSessionRecording'
 import PasteConfirmModal from './PasteConfirmModal'
@@ -270,8 +271,6 @@ export default function TerminalView({ tab }: Readonly<Props>) {
     const ro = new ResizeObserver(() => fitAndResizeRemote())
     ro.observe(container)
 
-    applyTerminalSettings(term, behaviorRef, fitAndResizeRemote)
-
     return () => {
       container.removeEventListener('wheel', onWheel, { capture: true })
       detachPasteGuard()
@@ -283,16 +282,7 @@ export default function TerminalView({ tab }: Readonly<Props>) {
     }
   }, [])
 
-  // Listen for settings changes and re-apply to the live terminal
-  useEffect(() => {
-    const handler = () => {
-      if (termRef.current) {
-        applyTerminalSettings(termRef.current, behaviorRef, fitAndResizeRemote)
-      }
-    }
-    window.addEventListener('noxed:settings-changed', handler)
-    return () => window.removeEventListener('noxed:settings-changed', handler)
-  }, [])
+  const themeBackground = useTerminalSettings(termRef, behaviorRef, fitAndResizeRemote)
 
   useEffect(() => {
     if (!debugOpen) return
@@ -452,7 +442,7 @@ export default function TerminalView({ tab }: Readonly<Props>) {
 
       {/* Terminal + optional snippet panel */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        <div className="relative flex-1 min-w-0 px-3 pt-1.5 pb-1 overflow-hidden">
+        <div className="relative flex-1 min-w-0 px-3 pt-1.5 pb-1 overflow-hidden" style={{ background: themeBackground }}>
           <div ref={containerRef} className="h-full w-full" />
           {searchOpen && searchAddonRef.current && (
             <TerminalSearchBar addon={searchAddonRef.current} onClose={closeSearch} />

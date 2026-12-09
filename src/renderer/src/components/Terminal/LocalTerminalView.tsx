@@ -7,9 +7,10 @@ import '@xterm/xterm/css/xterm.css'
 import { useAppStore, Tab } from '../../store'
 import TerminalSearchBar from './TerminalSearchBar'
 import {
-  DEFAULT_SCROLLBACK_SIZE, resolveTerminalTheme, applyTerminalSettings,
+  DEFAULT_SCROLLBACK_SIZE, resolveTerminalTheme,
   playBellSound, TerminalBehavior, DEFAULT_TERMINAL_BEHAVIOR,
 } from './terminalSettings'
+import { useTerminalSettings } from './useTerminalSettings'
 import { usePasteGuard } from './usePasteGuard'
 import PasteConfirmModal from './PasteConfirmModal'
 
@@ -78,8 +79,6 @@ export default function LocalTerminalView({ tab }: Readonly<Props>) {
       if (behaviorRef.current.bellSound) playBellSound()
     })
 
-    applyTerminalSettings(term, behaviorRef, fitAndResize)
-
     const offData = window.api.localpty.onData((id, data) => {
       if (id === ptyIdRef.current) term.write(data)
     })
@@ -131,14 +130,7 @@ export default function LocalTerminalView({ tab }: Readonly<Props>) {
     }
   }, [])
 
-  // Re-apply settings when they change
-  useEffect(() => {
-    const handler = () => {
-      if (termRef.current) applyTerminalSettings(termRef.current, behaviorRef, fitAndResize)
-    }
-    window.addEventListener('noxed:settings-changed', handler)
-    return () => window.removeEventListener('noxed:settings-changed', handler)
-  }, [])
+  const themeBackground = useTerminalSettings(termRef, behaviorRef, fitAndResize)
 
   // Fit + focus when the tab becomes visible
   useEffect(() => {
@@ -166,7 +158,7 @@ export default function LocalTerminalView({ tab }: Readonly<Props>) {
       {pasteGuard.pending && (
         <PasteConfirmModal text={pasteGuard.pending.text} onPaste={pasteGuard.confirm} onCancel={pasteGuard.cancel} />
       )}
-      <div className="relative flex-1 min-w-0 min-h-0 px-3 pt-2 pb-1 overflow-hidden">
+      <div className="relative flex-1 min-w-0 min-h-0 px-3 pt-2 pb-1 overflow-hidden" style={{ background: themeBackground }}>
         <div ref={containerRef} className="h-full w-full" />
         {searchOpen && searchAddonRef.current && (
           <TerminalSearchBar

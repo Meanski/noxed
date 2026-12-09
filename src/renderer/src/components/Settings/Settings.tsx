@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Settings2, Shield, Terminal, Info } from 'lucide-react'
+import { useAppStore } from '../../store'
+import { ipcErrorMessage } from '../../lib/format'
 import ClearCredentialsModal from './ClearCredentialsModal'
 import GeneralSettings from './GeneralSettings'
 import SecuritySettings from './SecuritySettings'
@@ -11,6 +13,8 @@ type SettingsTab = 'general' | 'security' | 'terminal' | 'about'
 export default function Settings() {
   const [tab, setTab] = useState<SettingsTab>('general')
   const [showClearModal, setShowClearModal] = useState(false)
+  const setSessions = useAppStore(s => s.setSessions)
+  const addNotification = useAppStore(s => s.addNotification)
 
   const navItems: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
     { id: 'general', label: 'General', icon: <Settings2 className="w-4 h-4" /> },
@@ -71,7 +75,12 @@ export default function Settings() {
         <ClearCredentialsModal
           onCancel={() => setShowClearModal(false)}
           onConfirm={async () => {
-            await window.api.sessions.clearAll()
+            try {
+              await window.api.sessions.clearAll()
+              setSessions(await window.api.sessions.list())
+            } catch (err) {
+              addNotification({ type: 'error', message: ipcErrorMessage(err, 'Could not clear stored credentials') })
+            }
             setShowClearModal(false)
           }}
         />

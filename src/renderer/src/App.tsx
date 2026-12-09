@@ -16,6 +16,7 @@ import McpApprovalPrompt from './components/Mcp/McpApprovalPrompt'
 import QuickConnectModal from './components/QuickConnect/QuickConnectModal'
 import CopyPublicKeyModal from './components/SshKeys/CopyPublicKeyModal'
 import { useRecentsSync } from './lib/useRecentsSync'
+import { useAutoLockActivity } from './lib/useAutoLockActivity'
 
 export const SIDEBAR_W = 220
 
@@ -65,6 +66,7 @@ export default function App() {
   useEffect(() => {
     return window.api.auth.onLocked(() => setLocked(true))
   }, [])
+  useAutoLockActivity(isLocked)
 
   // Open connectOnStart tabs after unlock
   useEffect(() => {

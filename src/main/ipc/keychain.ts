@@ -2,6 +2,7 @@ import { ipcMain, systemPreferences, BrowserWindow } from 'electron'
 import Store from 'electron-store'
 import keytar from 'keytar'
 import { pbkdf2Sync, randomBytes } from 'node:crypto'
+import { getStoredSettings, onSettingChanged } from './settings'
 
 export type AuthMode = 'none' | 'pin' | 'password' | 'biometrics'
 
@@ -67,26 +68,31 @@ function lock(): void {
 
 let _autoLockTimer: ReturnType<typeof setTimeout> | null = null
 
+const DEFAULT_AUTO_LOCK_MS = 15 * 60_000
+
 function parseTimeoutMs(setting: string): number {
   if (setting === 'Never') return 0
   if (setting === '5 minutes') return 5 * 60_000
   if (setting === '15 minutes') return 15 * 60_000
   if (setting === '30 minutes') return 30 * 60_000
   if (setting === '1 hour') return 60 * 60_000
-  return 15 * 60_000
+  return DEFAULT_AUTO_LOCK_MS
+}
+
+// An unreadable settings file must not leave the app unlocked with no
+// countdown, so a failed read locks on the default schedule instead.
+function readAutoLockTimeoutMs(): number {
+  try {
+    return parseTimeoutMs(getStoredSettings().autoLockTimeout)
+  } catch (err: any) {
+    console.error('[auth] auto-lock timeout unreadable, using the default:', err?.message ?? err)
+    return DEFAULT_AUTO_LOCK_MS
+  }
 }
 
 function startAutoLock(): void {
   clearAutoLock()
-  let timeoutMs: number
-  try {
-    const ElectronStore = Store as any
-    const settingsStore = new ElectronStore({ name: 'settings' })
-    const settings = settingsStore.get('settings') as Record<string, unknown> | undefined
-    timeoutMs = parseTimeoutMs((settings?.autoLockTimeout as string) ?? '15 minutes')
-  } catch {
-    timeoutMs = 15 * 60_000
-  }
+  const timeoutMs = readAutoLockTimeoutMs()
   if (timeoutMs <= 0) return
   _autoLockTimer = setTimeout(() => {
     lock()
@@ -218,6 +224,15 @@ export function registerKeychainHandlers(): void {
   ipcMain.handle('auth:lock', () => {
     lock()
     clearAutoLock()
+  })
+
+  // The renderer reports user input (throttled) so the timeout measures
+  // inactivity rather than time since unlock. Only restarts a running
+  // countdown; it can never unlock.
+  ipcMain.handle('auth:activity', () => resetAutoLockTimer())
+
+  onSettingChanged((key) => {
+    if (key === 'autoLockTimeout') resetAutoLockTimer()
   })
 
   // Change auth mode — requires verifying current credential first

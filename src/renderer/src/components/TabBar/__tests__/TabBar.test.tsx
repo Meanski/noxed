@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import TabBar from '../TabBar'
 import { installWindowApi, seedStore, makeTab, WindowApiMock } from '../../../__tests__/harness'
 import { useAppStore } from '../../../store'
@@ -57,6 +57,32 @@ describe('TabBar', () => {
 
     fireEvent.click(screen.getByText('Close'))
     expect(useAppStore.getState().tabs).toHaveLength(0)
+  })
+
+  it('stops asking as soon as the confirm setting is turned off', async () => {
+    seedStore({ tabs: [makeTab({ id: 't1', view: 'terminal', label: 'live-tab', status: 'connected' })], activeTabId: 't1' })
+    render(<TabBar />)
+    await waitFor(() => expect(api.settings.get).toHaveBeenCalledTimes(1))
+
+    api.settings.get.mockResolvedValue({ confirmClose: false })
+    await act(async () => { window.dispatchEvent(new CustomEvent('noxed:settings-changed')) })
+
+    fireEvent.click(closeButtonFor('live-tab'))
+    expect(screen.queryByText('Close active session?')).toBeNull()
+    expect(useAppStore.getState().tabs).toHaveLength(0)
+  })
+
+  it('reports a failed settings read and keeps asking', async () => {
+    seedStore({ tabs: [makeTab({ id: 't1', view: 'terminal', label: 'live-tab', status: 'connected' })], activeTabId: 't1' })
+    render(<TabBar />)
+    await waitFor(() => expect(api.settings.get).toHaveBeenCalledTimes(1))
+
+    api.settings.get.mockRejectedValue(new Error('settings unavailable'))
+    await act(async () => { window.dispatchEvent(new CustomEvent('noxed:settings-changed')) })
+    expect(useAppStore.getState().notifications.at(-1)?.message).toBe('settings unavailable')
+
+    fireEvent.click(closeButtonFor('live-tab'))
+    expect(screen.getByText('Close active session?')).toBeTruthy()
   })
 
   it('cancel and Escape both dismiss the confirm dialog without closing', async () => {

@@ -159,6 +159,7 @@ declare global {
         isUnlocked: () => Promise<boolean>
         unlock: (credential?: string) => Promise<{ success: boolean; error?: string }>
         lock: () => Promise<void>
+        activity: () => Promise<void>
         setup: (newMode: string, newCredential?: string, currentCredential?: string) => Promise<{ success: boolean; error?: string }>
         onLocked: (cb: () => void) => () => void
       }

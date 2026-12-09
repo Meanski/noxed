@@ -44,6 +44,7 @@ export function buildWindowApi() {
       isUnlocked: vi.fn().mockResolvedValue(true),
       unlock: vi.fn().mockResolvedValue(true),
       lock: vi.fn().mockResolvedValue(undefined),
+      activity: vi.fn().mockResolvedValue(undefined),
       setup: vi.fn().mockResolvedValue(true),
       onLocked: vi.fn().mockImplementation(unsub),
     },
