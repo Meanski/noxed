@@ -72,6 +72,19 @@ describe('TabBar', () => {
     expect(useAppStore.getState().tabs).toHaveLength(0)
   })
 
+  it('reports a failed settings read and keeps asking', async () => {
+    seedStore({ tabs: [makeTab({ id: 't1', view: 'terminal', label: 'live-tab', status: 'connected' })], activeTabId: 't1' })
+    render(<TabBar />)
+    await waitFor(() => expect(api.settings.get).toHaveBeenCalledTimes(1))
+
+    api.settings.get.mockRejectedValue(new Error('settings unavailable'))
+    await act(async () => { window.dispatchEvent(new CustomEvent('noxed:settings-changed')) })
+    expect(useAppStore.getState().notifications.at(-1)?.message).toBe('settings unavailable')
+
+    fireEvent.click(closeButtonFor('live-tab'))
+    expect(screen.getByText('Close active session?')).toBeTruthy()
+  })
+
   it('cancel and Escape both dismiss the confirm dialog without closing', async () => {
     seedStore({ tabs: [makeTab({ id: 't1', view: 'terminal', label: 'live-tab', status: 'connected' })], activeTabId: 't1' })
     render(<TabBar />)

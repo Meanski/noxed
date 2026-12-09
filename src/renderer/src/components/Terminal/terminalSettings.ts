@@ -101,20 +101,11 @@ export interface ResolvedTerminalSettings {
   behavior: TerminalBehavior
 }
 
-/** Reads the terminal settings and waits until the chosen font can be measured. */
-export async function loadTerminalSettings(): Promise<ResolvedTerminalSettings> {
+export async function readTerminalSettings(): Promise<ResolvedTerminalSettings> {
   const cfg: TerminalSettingsConfig = await window.api.settings.get()
-  const font = readString(cfg.terminalFont, 'JetBrains Mono')
-  const fontSize = readNumber(cfg.terminalFontSize, 14)
-  // Web fonts download on first use, and xterm measures its cell size the
-  // moment the option is set: applied early, the grid keeps the fallback
-  // font's metrics. A font that fails to load just falls back.
-  await document.fonts.load(`${fontSize}px "${font}"`).catch((err: unknown) => {
-    console.error(`[terminal] could not load font ${font}:`, err)
-  })
   return {
-    font,
-    fontSize,
+    font: readString(cfg.terminalFont, 'JetBrains Mono'),
+    fontSize: readNumber(cfg.terminalFontSize, 14),
     scrollback: readNumber(cfg.scrollbackSize, DEFAULT_SCROLLBACK_SIZE),
     cursorStyle: parseCursorStyle(readString(cfg.terminalCursorStyle, 'Vertical Bar')),
     theme: resolveTerminalTheme(readString(cfg.terminalTheme, 'noxed Dark')),
@@ -127,12 +118,25 @@ export async function loadTerminalSettings(): Promise<ResolvedTerminalSettings> 
   }
 }
 
+/** Everything that doesn't depend on the font being downloaded. */
 export function applyTerminalSettings(term: Terminal, settings: ResolvedTerminalSettings): void {
-  term.options.fontFamily = `"${settings.font}", "SF Mono", Menlo, monospace`
-  term.options.fontSize = settings.fontSize
   term.options.scrollback = settings.scrollback
   term.options.cursorStyle = settings.cursorStyle
   term.options.theme = settings.theme
+}
+
+// Web fonts download on first use, and xterm measures its cell size the
+// moment the option is set: applied early, the grid keeps the fallback
+// font's metrics. A font that fails to load just falls back.
+export async function loadTerminalFont(settings: ResolvedTerminalSettings): Promise<void> {
+  await document.fonts.load(`${settings.fontSize}px "${settings.font}"`).catch((err: unknown) => {
+    console.error(`[terminal] could not load font ${settings.font}:`, err)
+  })
+}
+
+export function applyTerminalFont(term: Terminal, settings: ResolvedTerminalSettings): void {
+  term.options.fontFamily = `"${settings.font}", "SF Mono", Menlo, monospace`
+  term.options.fontSize = settings.fontSize
 }
 
 let bellAudioContext: AudioContext | null = null

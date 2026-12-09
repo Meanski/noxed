@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { render, screen, act, waitFor, fireEvent } from '@testing-library/react'
 import { installWindowApi, seedStore, makeTab, WindowApiMock } from '../../../__tests__/harness'
-import { Tab } from '../../../store'
+import { Tab, useAppStore } from '../../../store'
 
 // Capture mock instances created inside the hoisted vi.mock factories.
 const held = vi.hoisted(() => ({
@@ -306,6 +306,49 @@ describe('LocalTerminalView', () => {
 
     expect(term().options.cursorStyle).toBe('block')
     errorSpy.mockRestore()
+  })
+
+  it('applies behaviour settings without waiting for the font', async () => {
+    let fontReady: (() => void) | undefined
+    fontLoad.mockReturnValueOnce(new Promise<void>((resolve) => { fontReady = resolve }))
+    const tab = setup({
+      settings: { get: vi.fn().mockResolvedValue({ copyOnSelect: true, terminalFont: 'Fira Code' }) },
+    })
+    render(<LocalTerminalView tab={tab} />)
+    await settle()
+
+    act(() => { term().selectionCb() })
+    expect(clipboardWrite).toHaveBeenCalledWith('selected text')
+    expect(term().options.fontFamily).toBeUndefined()
+
+    fontReady?.()
+    await settle()
+    expect(term().options.fontFamily).toContain('"Fira Code"')
+  })
+
+  it('ignores a slow font load once a newer setting has been applied', async () => {
+    let slowFontReady: (() => void) | undefined
+    const get = vi.fn().mockResolvedValue({ terminalFont: 'Fira Code' })
+    const tab = setup({ settings: { get } })
+    fontLoad.mockReturnValueOnce(new Promise<void>((resolve) => { slowFontReady = resolve }))
+    render(<LocalTerminalView tab={tab} />)
+    await settle()
+
+    get.mockResolvedValue({ terminalFont: 'Monaco' })
+    act(() => { window.dispatchEvent(new Event('noxed:settings-changed')) })
+    await settle()
+    expect(term().options.fontFamily).toContain('"Monaco"')
+
+    slowFontReady?.()
+    await settle()
+    expect(term().options.fontFamily).toContain('"Monaco"')
+  })
+
+  it('reports a failed settings read', async () => {
+    const tab = setup({ settings: { get: vi.fn().mockRejectedValue(new Error('settings unavailable')) } })
+    render(<LocalTerminalView tab={tab} />)
+    await settle()
+    expect(useAppStore.getState().notifications.at(-1)?.message).toBe('settings unavailable')
   })
 
   it('refits and resizes the pty when the container resizes', async () => {

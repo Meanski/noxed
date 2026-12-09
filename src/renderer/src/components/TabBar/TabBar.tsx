@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { LayoutDashboard, List, Settings, Terminal, Boxes, Database, FolderOpen, X, Layers, Plus, FileCode, Monitor, Cable, TerminalSquare } from 'lucide-react'
 import { useAppStore, Tab } from '../../store'
 import Backdrop from '../Backdrop'
+import { ipcErrorMessage } from '../../lib/format'
 
 export default function TabBar() {
   const { tabs, activeTabId, setActiveTab, closeTab, reorderTabs, setShowCommandPalette } = useAppStore()
@@ -15,7 +16,7 @@ export default function TabBar() {
       window.api.settings.get().then((cfg: { confirmClose?: unknown }) => {
         confirmCloseRef.current = cfg.confirmClose !== false
       }).catch((err: unknown) => {
-        console.error('[tabs] settings read failed:', err)
+        useAppStore.getState().addNotification({ type: 'error', message: ipcErrorMessage(err, 'Could not read the close-confirmation setting') })
       })
     }
     load()

@@ -68,18 +68,31 @@ function lock(): void {
 
 let _autoLockTimer: ReturnType<typeof setTimeout> | null = null
 
+const DEFAULT_AUTO_LOCK_MS = 15 * 60_000
+
 function parseTimeoutMs(setting: string): number {
   if (setting === 'Never') return 0
   if (setting === '5 minutes') return 5 * 60_000
   if (setting === '15 minutes') return 15 * 60_000
   if (setting === '30 minutes') return 30 * 60_000
   if (setting === '1 hour') return 60 * 60_000
-  return 15 * 60_000
+  return DEFAULT_AUTO_LOCK_MS
+}
+
+// An unreadable settings file must not leave the app unlocked with no
+// countdown, so a failed read locks on the default schedule instead.
+function readAutoLockTimeoutMs(): number {
+  try {
+    return parseTimeoutMs(getStoredSettings().autoLockTimeout)
+  } catch (err: any) {
+    console.error('[auth] auto-lock timeout unreadable, using the default:', err?.message ?? err)
+    return DEFAULT_AUTO_LOCK_MS
+  }
 }
 
 function startAutoLock(): void {
   clearAutoLock()
-  const timeoutMs = parseTimeoutMs(getStoredSettings().autoLockTimeout)
+  const timeoutMs = readAutoLockTimeoutMs()
   if (timeoutMs <= 0) return
   _autoLockTimer = setTimeout(() => {
     lock()
