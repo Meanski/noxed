@@ -4,7 +4,7 @@ import { Minus, Plus } from 'lucide-react'
 export default function ScaleModal({ name, current, onConfirm, onClose }: Readonly<{ name: string; current: number; onConfirm: (r: number) => void; onClose: () => void }>) {
   const [replicas, setReplicas] = useState(current)
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--nox-scrim)]">
       <div className="rounded-xl p-6 w-[340px] shadow-2xl" style={{ background: 'var(--nox-bg)', border: '1px solid var(--nox-border)' }}>
         <h3 className="font-['Plus_Jakarta_Sans'] font-semibold text-[15px] mb-1" style={{ color: 'var(--nox-text)' }}>Scale Deployment</h3>
         <p className="font-['Inter'] text-[12.5px] mb-4" style={{ color: 'var(--nox-text-2)' }}>{name}</p>

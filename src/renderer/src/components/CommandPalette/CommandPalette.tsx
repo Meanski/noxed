@@ -197,14 +197,14 @@ export default function CommandPalette({ onClose }: Readonly<Props>) {
 
   return (
     <Backdrop
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[16vh] bg-black/50 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[16vh] bg-[var(--nox-scrim)] animate-fade-in"
       onDismiss={onClose}
       dismissOnEscape
     >
-      <div className="w-[620px] bg-surface/95 backdrop-blur-xl border border-border-strong rounded-2xl shadow-palette overflow-hidden animate-modal-in">
+      <div className="w-[620px] bg-[var(--nox-shell)] border border-[color:var(--nox-border)] rounded-2xl shadow-2xl overflow-hidden animate-modal-in">
         {/* Search input */}
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-border/60">
-          <span className="text-text-muted flex-shrink-0">
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[color:var(--nox-border)]">
+          <span className="text-[color:var(--nox-text-3)] flex-shrink-0">
             <IconSearch size={16} />
           </span>
           <input
@@ -213,17 +213,17 @@ export default function CommandPalette({ onClose }: Readonly<Props>) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search servers, commands…"
-            className="flex-1 bg-transparent text-md text-text-primary placeholder-text-muted focus:outline-none"
+            className="flex-1 bg-transparent text-md text-[color:var(--nox-text)] placeholder-[color:var(--nox-text-3)] focus:outline-none"
           />
           {query && (
             <button
               onClick={() => setQuery('')}
-              className="w-6 h-6 flex items-center justify-center rounded-md text-text-muted hover:text-text-secondary hover:bg-surface-2 transition-colors"
+              className="w-6 h-6 flex items-center justify-center rounded-md text-[color:var(--nox-text-3)] hover:text-[color:var(--nox-text-2)] hover:bg-[var(--nox-hover)] transition-colors"
             >
               <IconX size={12} />
             </button>
           )}
-          <kbd className="px-1.5 py-0.5 text-2xs font-medium text-text-muted bg-surface-2/60 border border-border rounded">
+          <kbd className="px-1.5 py-0.5 text-2xs font-medium text-[color:var(--nox-text-3)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
             esc
           </kbd>
         </div>
@@ -232,9 +232,9 @@ export default function CommandPalette({ onClose }: Readonly<Props>) {
         <div ref={listRef} className="max-h-[440px] overflow-y-auto py-1.5">
           {items.length === 0 && (
             <div className="px-6 py-12 text-center">
-              <p className="text-sm text-text-secondary">No results</p>
-              <p className="text-xs text-text-muted mt-1">
-                Nothing matches "<span className="text-text-secondary">{query}</span>"
+              <p className="text-sm text-[color:var(--nox-text-2)]">No results</p>
+              <p className="text-xs text-[color:var(--nox-text-3)] mt-1">
+                Nothing matches "<span className="text-[color:var(--nox-text-2)]">{query}</span>"
               </p>
             </div>
           )}
@@ -321,7 +321,7 @@ export default function CommandPalette({ onClose }: Readonly<Props>) {
         </div>
 
         {/* Footer hints */}
-        <div className="flex items-center gap-5 px-4 py-2.5 border-t border-border/60 bg-surface-2/30">
+        <div className="flex items-center gap-5 px-4 py-2.5 border-t border-[color:var(--nox-border)] bg-[var(--nox-sidebar)]">
           <HintKey icon={<IconArrowUp size={9} />} secondIcon={<IconArrowDown size={9} />} label="navigate" />
           <HintKey icon={<IconCorner size={9} />} label="open" />
           <HintKey text="esc" label="close" />

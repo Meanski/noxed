@@ -16,6 +16,8 @@
   --nox-active:   #EBF0FF;
   --nox-active-t: #3B5CCC;
   --nox-selection: #CED6F2;
+  /* The dimmed layer behind every dialog and overlay, in both themes. */
+  --nox-scrim: rgba(0,0,0,0.5);
   /* Danger: text on surfaces, and a fill that carries white text (both ≥ 4.5:1) */
   --nox-danger-text: #B91C1C;
   --nox-danger-bg:   #B91C1C;

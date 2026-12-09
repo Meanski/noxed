@@ -4,7 +4,7 @@ import type { ResourceKind } from '../../lib/k8s'
 
 export default function DeleteModal({ kind, name, onConfirm, onClose }: Readonly<{ kind: ResourceKind; name: string; onConfirm: () => void; onClose: () => void }>) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)' }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--nox-scrim)]">
       <div className="rounded-xl p-6 w-[360px] shadow-2xl" style={{ background: 'var(--nox-bg)', border: '1px solid var(--nox-border)' }}>
         <div className="flex items-center gap-3 mb-3">
           <div className="w-9 h-9 rounded-xl bg-[#EF444418] flex items-center justify-center flex-shrink-0">

@@ -374,7 +374,7 @@ export default function SftpBrowser({ tab }: Readonly<{ tab: Tab }>) {
 
       {/* Quick Look overlay */}
       {(quickLook || quickLookLoading) && (
-        <Backdrop className="absolute inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)' }} onDismiss={() => setQuickLook(null)} dismissOnEscape>
+        <Backdrop className="absolute inset-0 z-50 flex items-center justify-center bg-[var(--nox-scrim)]" onDismiss={() => setQuickLook(null)} dismissOnEscape>
           <div className="rounded-lg overflow-hidden shadow-2xl flex flex-col" style={{ width: 560, maxHeight: '70vh', background: 'var(--nox-bg)', border: '1px solid var(--nox-border)' }}>
             {quickLookLoading ? (
               <div className="flex items-center justify-center py-16"><Loader2 className="w-5 h-5 animate-spin" style={{ color: '#3B5CCC' }} /></div>
