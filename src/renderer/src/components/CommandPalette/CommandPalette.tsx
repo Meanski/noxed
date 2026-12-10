@@ -223,7 +223,7 @@ export default function CommandPalette({ onClose }: Readonly<Props>) {
               <IconX size={12} />
             </button>
           )}
-          <kbd className="px-1.5 py-0.5 text-2xs font-medium text-[color:var(--nox-text-3)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
+          <kbd className="px-1.5 py-0.5 text-2xs font-medium text-[color:var(--nox-text-2)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
             esc
           </kbd>
         </div>
@@ -233,8 +233,8 @@ export default function CommandPalette({ onClose }: Readonly<Props>) {
           {items.length === 0 && (
             <div className="px-6 py-12 text-center">
               <p className="text-sm text-[color:var(--nox-text-2)]">No results</p>
-              <p className="text-xs text-[color:var(--nox-text-3)] mt-1">
-                Nothing matches "<span className="text-[color:var(--nox-text-2)]">{query}</span>"
+              <p className="text-xs text-[color:var(--nox-text-2)] mt-1">
+                Nothing matches "<span className="text-[color:var(--nox-text)]">{query}</span>"
               </p>
             </div>
           )}

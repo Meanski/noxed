@@ -8,7 +8,7 @@ import type { SessionItem, CommandItem } from './paletteItems'
 export function SectionLabel({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <div className="px-4 pt-3 pb-1.5">
-      <span className="text-2xs font-semibold uppercase tracking-[0.08em] text-[color:var(--nox-text-3)]">
+      <span className="text-2xs font-semibold uppercase tracking-[0.08em] text-[color:var(--nox-text-2)]">
         {children}
       </span>
     </div>
@@ -52,7 +52,7 @@ export const SessionRow = forwardRef<
             {session.label || session.host}
           </span>
           {session.label && (
-            <span className="text-xs text-[color:var(--nox-text-3)] truncate font-mono shrink-0">
+            <span className="text-xs text-[color:var(--nox-text-2)] truncate font-mono shrink-0">
               {session.username}@{session.host}
             </span>
           )}
@@ -62,13 +62,13 @@ export const SessionRow = forwardRef<
       {group && <GroupChip name={group} />}
 
       {isConnected && (
-        <span className="text-2xs font-medium text-success flex-shrink-0 uppercase tracking-wider">
+        <span className="text-2xs font-medium text-[color:var(--nox-success-text)] flex-shrink-0 uppercase tracking-wider">
           Active
         </span>
       )}
 
       {selected && (
-        <span className="flex items-center gap-1 text-2xs text-[color:var(--nox-text-3)] flex-shrink-0">
+        <span className="flex items-center gap-1 text-2xs text-[color:var(--nox-text-2)] flex-shrink-0">
           {isConnected ? 'Switch' : 'Connect'}
           <IconCorner size={9} />
         </span>
@@ -107,11 +107,11 @@ export const CommandRow = forwardRef<
     <div className="flex-1 min-w-0">
       <div className="text-sm font-medium text-[color:var(--nox-text)]">{item.label}</div>
       {item.description && (
-        <div className="text-xs text-[color:var(--nox-text-3)]">{item.description}</div>
+        <div className="text-xs text-[color:var(--nox-text-2)]">{item.description}</div>
       )}
     </div>
     {item.shortcut && (
-      <kbd className="text-2xs font-medium text-[color:var(--nox-text-3)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded px-1.5 py-0.5 flex-shrink-0">
+      <kbd className="text-2xs font-medium text-[color:var(--nox-text-2)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded px-1.5 py-0.5 flex-shrink-0">
         {item.shortcut}
       </kbd>
     )}
@@ -128,7 +128,7 @@ function Pip({ connected, connecting }: Readonly<{ connected: boolean; connectin
     )
   }
   if (connected) {
-    return <span className="w-2 h-2 rounded-full bg-success flex-shrink-0" />
+    return <span className="w-2 h-2 rounded-full bg-[var(--nox-success-text)] flex-shrink-0" />
   }
   return <span className="w-2 h-2 rounded-full border border-[color:var(--nox-text-3)] flex-shrink-0" />
 }
@@ -163,22 +163,22 @@ export function HintKey({
     <div className="flex items-center gap-1.5">
       <div className="flex items-center gap-0.5">
         {icon && (
-          <kbd className="w-5 h-5 flex items-center justify-center text-[color:var(--nox-text-3)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
+          <kbd className="w-5 h-5 flex items-center justify-center text-[color:var(--nox-text-2)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
             {icon}
           </kbd>
         )}
         {secondIcon && (
-          <kbd className="w-5 h-5 flex items-center justify-center text-[color:var(--nox-text-3)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
+          <kbd className="w-5 h-5 flex items-center justify-center text-[color:var(--nox-text-2)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
             {secondIcon}
           </kbd>
         )}
         {text && (
-          <kbd className="h-5 flex items-center px-1.5 text-2xs font-medium text-[color:var(--nox-text-3)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
+          <kbd className="h-5 flex items-center px-1.5 text-2xs font-medium text-[color:var(--nox-text-2)] bg-[var(--nox-surface)] border border-[color:var(--nox-border)] rounded">
             {text}
           </kbd>
         )}
       </div>
-      <span className="text-2xs text-[color:var(--nox-text-3)]">{label}</span>
+      <span className="text-2xs text-[color:var(--nox-text-2)]">{label}</span>
     </div>
   )
 }
