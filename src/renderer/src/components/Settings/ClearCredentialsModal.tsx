@@ -18,7 +18,7 @@ export default function ClearCredentialsModal({ onCancel, onConfirm }: Readonly<
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-[var(--nox-scrim)] flex items-center justify-center z-50">
       <div
         className="rounded-lg shadow-xl max-w-md w-full mx-4"
         style={{ background: 'var(--nox-shell)', border: '1px solid var(--nox-border)' }}

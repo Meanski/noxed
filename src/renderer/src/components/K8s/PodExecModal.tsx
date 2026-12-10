@@ -137,8 +137,7 @@ export default function PodExecModal({ context, namespace, pod, containers, kube
 
   return (
     <Backdrop
-      className="fixed inset-0 z-50 flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.6)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--nox-scrim)]"
       onDismiss={onClose}
     >
       <div

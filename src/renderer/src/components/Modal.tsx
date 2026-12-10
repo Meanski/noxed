@@ -47,7 +47,7 @@ export default function Modal({ title, onClose, children, footer, tone = 'defaul
       onCancel={(e) => e.preventDefault()}
       // Capped to the viewport with a scrolling body, so the footer buttons
       // stay reachable however long the content is.
-      className="m-auto p-0 rounded-xl shadow-2xl overflow-hidden max-h-[calc(100vh-32px)] open:flex open:flex-col backdrop:bg-black/50"
+      className="m-auto p-0 rounded-xl shadow-2xl overflow-hidden max-h-[calc(100vh-32px)] open:flex open:flex-col backdrop:bg-[var(--nox-scrim)]"
       style={{ width, maxWidth: 'calc(100vw - 32px)', background: 'var(--nox-shell)', border: '1px solid var(--nox-border)' }}
     >
       <div className="flex-shrink-0 px-5 pt-4 pb-3" style={{ borderBottom: '1px solid var(--nox-border)' }}>

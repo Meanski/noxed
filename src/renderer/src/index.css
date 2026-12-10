@@ -16,9 +16,13 @@
   --nox-active:   #EBF0FF;
   --nox-active-t: #3B5CCC;
   --nox-selection: #CED6F2;
+  /* The dimmed layer behind every dialog and overlay, in both themes. */
+  --nox-scrim: rgba(0,0,0,0.5);
   /* Danger: text on surfaces, and a fill that carries white text (both ≥ 4.5:1) */
   --nox-danger-text: #B91C1C;
   --nox-danger-bg:   #B91C1C;
+  /* Success: text and status dots on surfaces (≥ 4.5:1 on the panel and on a selected row) */
+  --nox-success-text: #047857;
 
   /* Syntax highlighting (CodeEditor) */
   --nox-syn-keyword:  #9333EA;
@@ -46,6 +50,7 @@ html.dark {
   --nox-selection: #2A4380;
   --nox-danger-text: #FF7B72;
   --nox-danger-bg:   #B62324;
+  --nox-success-text: #10B981;
 
   /* Syntax highlighting (CodeEditor) */
   --nox-syn-keyword:  #C792EA;

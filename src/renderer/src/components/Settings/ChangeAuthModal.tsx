@@ -133,7 +133,7 @@ export default function ChangeAuthModal({
 
   return (
     <Backdrop
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+      className="fixed inset-0 bg-[var(--nox-scrim)] flex items-center justify-center z-50"
       onDismiss={onClose}
       dismissOnEscape
     >

@@ -323,8 +323,7 @@ function TunnelEditor({ tunnel, sshSessions, onClose, onSaved }: Readonly<{
 
   return (
     <Backdrop
-      className="fixed inset-0 z-50 flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.45)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--nox-scrim)]"
       onDismiss={onClose}
     >
       <form
