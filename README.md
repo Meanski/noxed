@@ -121,6 +121,13 @@ yourself (below). macOS builds are signed and notarized; on Windows the app and 
 are code-signed, so SmartScreen names the publisher. Installed builds update
 themselves from GitHub Releases.
 
+On macOS (Apple Silicon) you can also install with [Homebrew](https://brew.sh):
+
+```sh
+brew tap meanski/noxed https://github.com/Meanski/noxed
+brew install --cask noxed
+```
+
 On Windows you can also install with [Scoop](https://scoop.sh):
 
 ```powershell
