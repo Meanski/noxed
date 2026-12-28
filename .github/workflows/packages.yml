@@ -1,0 +1,90 @@
+name: Packages
+
+# Moves Scoop, Homebrew and winget to a release: writes the new version and
+# hashes on a branch, really installs all three from it, and only then puts it
+# on main (which is what Scoop and Homebrew users read) and opens winget's pull
+# request. The Release workflow runs it for each tag. Running it by hand is safe
+# to repeat, and is how to send winget a version it missed.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      WINGET_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, such as v0.7.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Write the new version and hashes
+        run: node scripts/packages.mjs bump "$TAG"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push them to a branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket Casks packaging
+          git diff --cached --quiet || git commit -m "Packages: Scoop, Homebrew and winget files for $TAG"
+          git push --force origin "HEAD:refs/heads/packages/$TAG"
+
+  check:
+    needs: bump
+    uses: ./.github/workflows/packaging.yml
+    with:
+      ref: packages/${{ inputs.tag }}
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # Cherry-picks when main has moved on since the branch was made.
+      - name: Move the checked files to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --ff-only "origin/packages/$TAG" || git cherry-pick "origin/packages/$TAG"
+          git push origin HEAD:main
+          git push origin --delete "packages/$TAG"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Open winget's pull request
+        run: node scripts/packages.mjs winget "$TAG"
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
