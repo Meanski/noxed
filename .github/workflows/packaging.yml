@@ -1,21 +1,22 @@
 name: Packaging check
 
-# Installs the Scoop manifest in bucket/ and validates the winget manifests in
-# packaging/winget, so a release's package entries are known to work before
-# they're submitted.
+# Installs noxed from the Scoop manifest in bucket/, the winget manifests in
+# packaging/winget and the Homebrew cask in Casks/, so a release's package
+# entries are known to work before they're submitted.
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - bucket/**
+      - Casks/**
       - packaging/winget/**
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,3 +42,31 @@ jobs:
         shell: pwsh
         run: |
           winget validate --manifest packaging/winget/Meanski.noxed
+          if ($LASTEXITCODE) { throw "winget validate failed" }
+
+      - name: Install with winget
+        if: always()
+        shell: pwsh
+        run: |
+          winget settings --enable LocalManifestFiles
+          winget install --manifest packaging/winget/Meanski.noxed --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { throw "winget install failed" }
+          # winget finds the installed app again (for upgrades) by its uninstall key, so it must match ProductCode.
+          $code = (Select-String -Path packaging/winget/Meanski.noxed/Meanski.noxed.installer.yaml -Pattern '^ProductCode: (.+)$').Matches[0].Groups[1].Value
+          $app = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+          "$($app.DisplayName) by $($app.Publisher), version $($app.DisplayVersion), key $code"
+          if (-not $app.DisplayVersion) { throw "ProductCode is not the installed app's uninstall key" }
+
+  homebrew:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install with Homebrew
+        run: |
+          brew tap meanski/noxed "$GITHUB_WORKSPACE"
+          brew style --cask meanski/noxed/noxed
+          brew install --cask meanski/noxed/noxed
+          codesign --verify --deep --strict /Applications/noxed.app
+          spctl --assess --type execute --verbose /Applications/noxed.app
+          brew uninstall --cask noxed
