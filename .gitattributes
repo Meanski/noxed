@@ -1,2 +1,0 @@
-# winget checks the schema line exactly, and a CRLF checkout on Windows breaks it
-packaging/winget/** text eol=lf

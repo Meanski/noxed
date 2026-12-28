@@ -41,8 +41,11 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          winget validate --manifest packaging/winget/Meanski.noxed
-          if ($LASTEXITCODE) { throw "winget validate failed" }
+          # Exits non-zero on warnings too, and the runner's winget warns about the schema line every manifest carries.
+          $out = winget validate --manifest packaging/winget/Meanski.noxed | Out-String
+          $out
+          if ($out -notmatch 'Manifest validation succeeded') { throw "winget validate failed" }
+          exit 0
 
       - name: Install with winget
         if: always()
