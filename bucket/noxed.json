@@ -1,12 +1,12 @@
 {
-    "version": "0.7.0",
+    "version": "0.7.1",
     "description": "SSH, SFTP, RDP, database, Redis, Docker and Kubernetes in one desktop app",
     "homepage": "https://noxed.app",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Meanski/noxed/releases/download/v0.7.0/noxed.Setup.0.7.0.exe#/dl.7z",
-            "hash": "50fb6a9b9bd9d1b4c5002db78dfe29f9d1c4569e22e3656b14b7e1816840dda4"
+            "url": "https://github.com/Meanski/noxed/releases/download/v0.7.1/noxed.Setup.0.7.1.exe#/dl.7z",
+            "hash": "194e046adde72b65a57a020aadfbcfd11ee1c947ee28d64888fbbff2ab248b01"
         }
     },
     "installer": {
