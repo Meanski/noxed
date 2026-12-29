@@ -26,7 +26,7 @@
 BOOL sidecar_shared_init(SidecarShared* s)
 {
 	InitializeCriticalSection(&s->lock);
-	s->wake = CreateEvent(NULL, FALSE, FALSE, NULL);
+	s->wake = CreateEvent(NULL, TRUE, FALSE, NULL);
 	return s->wake != NULL;
 }
 
@@ -35,12 +35,14 @@ BOOL sidecar_shared_init(SidecarShared* s)
 void sidecar_shared_free(SidecarShared* s)
 {
 	EnterCriticalSection(&s->lock);
+	sidecar_input_free(&s->input);
 	free(s->localPending);
 	free(s->remotePending);
 	free(s->localText);
 	s->localPending = NULL;
 	s->remotePending = NULL;
 	s->localText = NULL;
+	s->acceptInput = FALSE;
 	LeaveCriticalSection(&s->lock);
 }
 
@@ -241,10 +243,13 @@ void sidecar_clipboard_announce_local(SidecarContext* ctx)
 		fprintf(stderr, "sidecar: failed to announce clipboard text\n");
 }
 
-BOOL sidecar_clipboard_flush_remote(SidecarContext* ctx)
+void sidecar_clipboard_flush_remote(SidecarContext* ctx)
 {
-	SidecarShared* s = &ctx->shared;
+	/* While stdout is stuck only the newest text waits. */
+	if (!sidecar_writer_idle(&ctx->writer))
+		return;
 
+	SidecarShared* s = &ctx->shared;
 	EnterCriticalSection(&s->lock);
 	char* text = s->remotePending;
 	const size_t len = s->remotePendingLen;
@@ -252,15 +257,14 @@ BOOL sidecar_clipboard_flush_remote(SidecarContext* ctx)
 	s->remotePendingLen = 0;
 	LeaveCriticalSection(&s->lock);
 	if (!text)
-		return TRUE;
+		return;
 
 	BYTE header[8];
 	memcpy(header, "NXC1", 4);
 	sidecar_write_u32_le(header + 4, (UINT32)len);
-	const BOOL ok = fwrite(header, 1, sizeof(header), stdout) == sizeof(header) &&
-	                fwrite(text, 1, len, stdout) == len && fflush(stdout) == 0;
+	if (!sidecar_writer_send(&ctx->writer, header, sizeof(header), (const BYTE*)text, len))
+		fprintf(stderr, "sidecar: out of memory, clipboard text not copied\n");
 	free(text);
-	return ok;
 }
 
 /* ---- Display Control ------------------------------------------------------ */
@@ -279,24 +283,49 @@ static UINT disp_caps(DispClientContext* disp, UINT32 maxNumMonitors, UINT32 max
 	return CHANNEL_RC_OK;
 }
 
-DWORD sidecar_resize_pump(SidecarContext* ctx)
+/* A desktop's size in mm if its pixels were as large as `scale` says (96 dpi at
+ * 100%), clamped to the range servers accept. */
+static UINT32 physical_mm(UINT32 pixels, UINT32 scale)
 {
-	if (!ctx->resizeW)
-		return INFINITE;
+	const UINT32 mm = (UINT32)(((UINT64)pixels * 2540) / (96 * (UINT64)scale));
+	return mm < 10 ? 10 : (mm > 10000 ? 10000 : mm);
+}
 
-	SidecarShared* s = &ctx->shared;
-	EnterCriticalSection(&s->lock);
-	DispClientContext* disp = s->dispReady ? s->disp : NULL;
-	const UINT32 maxArea = s->dispMaxArea;
-	LeaveCriticalSection(&s->lock);
-	if (!disp)
-		return INFINITE; /* disp_caps wakes the loop if the channel ever comes up */
+BOOL sidecar_apply_geometry(rdpSettings* settings, UINT32 w, UINT32 h, UINT32 scale)
+{
+	return freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, w) &&
+	       freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, h) &&
+	       freerdp_settings_set_uint32(settings, FreeRDP_DesktopPhysicalWidth,
+	                                   physical_mm(w, scale)) &&
+	       freerdp_settings_set_uint32(settings, FreeRDP_DesktopPhysicalHeight,
+	                                   physical_mm(h, scale)) &&
+	       freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, scale) &&
+	       freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor,
+	                                   sidecar_device_scale(scale));
+}
+
+static void report_display_control(SidecarContext* ctx, BOOL available)
+{
+	BYTE message[8];
+	memcpy(message, "NXD1", 4);
+	sidecar_write_u32_le(message + 4, available ? 1 : 0);
+	if (sidecar_writer_send(&ctx->writer, message, sizeof(message), NULL, 0))
+		ctx->dispDeadline = 0;
+}
+
+/* Sends the pending resize when allowed; returns the wait until it might be. */
+static DWORD resize_pump(SidecarContext* ctx, DispClientContext* disp, UINT32 maxArea)
+{
+	if (!ctx->resizeW || !disp)
+		return INFINITE; /* disp_caps wakes the loop if the channel comes up */
 
 	const UINT32 w = ctx->resizeW;
 	const UINT32 h = ctx->resizeH;
+	const UINT32 scale = ctx->resizeScale;
 	rdpSettings* settings = ctx->common.context.settings;
 	if (w == freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth) &&
-	    h == freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight))
+	    h == freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight) &&
+	    scale == freerdp_settings_get_uint32(settings, FreeRDP_DesktopScaleFactor))
 	{
 		ctx->resizeW = ctx->resizeH = 0;
 		return INFINITE;
@@ -316,18 +345,42 @@ DWORD sidecar_resize_pump(SidecarContext* ctx)
 	layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
 	layout.Width = w;
 	layout.Height = h;
-	/* Physical size in mm at a nominal 75 dpi, as xfreerdp reports it. */
-	layout.PhysicalWidth = (w * 254 + 375) / 750;
-	layout.PhysicalHeight = (h * 254 + 375) / 750;
+	layout.PhysicalWidth = physical_mm(w, scale);
+	layout.PhysicalHeight = physical_mm(h, scale);
 	layout.Orientation = freerdp_settings_get_uint16(settings, FreeRDP_DesktopOrientation);
-	layout.DesktopScaleFactor = freerdp_settings_get_uint32(settings, FreeRDP_DesktopScaleFactor);
-	layout.DeviceScaleFactor = freerdp_settings_get_uint32(settings, FreeRDP_DeviceScaleFactor);
+	layout.DesktopScaleFactor = scale;
+	layout.DeviceScaleFactor = sidecar_device_scale(scale);
 
 	ctx->lastResizeSent = now;
 	ctx->resizeW = ctx->resizeH = 0;
-	if (disp->SendMonitorLayout(disp, 1, &layout) != CHANNEL_RC_OK)
+	/* The server answers a size change by re-activating the session, which
+	 * updates the desktop size settings; nothing reports the scale back, so
+	 * remember what was asked for. */
+	if (disp->SendMonitorLayout(disp, 1, &layout) != CHANNEL_RC_OK ||
+	    !freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, scale))
 		fprintf(stderr, "sidecar: display resize to %ux%u failed\n", w, h);
 	return INFINITE;
+}
+
+DWORD sidecar_display_pump(SidecarContext* ctx)
+{
+	SidecarShared* s = &ctx->shared;
+	EnterCriticalSection(&s->lock);
+	DispClientContext* disp = s->dispReady ? s->disp : NULL;
+	const UINT32 maxArea = s->dispMaxArea;
+	LeaveCriticalSection(&s->lock);
+
+	DWORD wait = INFINITE;
+	if (ctx->dispDeadline)
+	{
+		const UINT64 now = GetTickCount64();
+		if (disp || now >= ctx->dispDeadline)
+			report_display_control(ctx, disp != NULL);
+		else
+			wait = (DWORD)(ctx->dispDeadline - now);
+	}
+	const DWORD resizeWait = resize_pump(ctx, disp, maxArea);
+	return resizeWait < wait ? resizeWait : wait;
 }
 
 /* ---- Channel lifecycle ----------------------------------------------------- */

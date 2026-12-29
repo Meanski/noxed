@@ -29,7 +29,9 @@ find_package(FreeRDP CONFIG REQUIRED)
 find_package(FreeRDP-Client CONFIG REQUIRED)
 find_package(WinPR CONFIG REQUIRED)
 
-add_executable(rdp-sidecar sidecar.c sidecar_channels.c)
+set(SIDECAR_PURE_SRC sidecar_input.c sidecar_pixels.c sidecar_region.c)
+add_executable(rdp-sidecar sidecar.c sidecar_cert.c sidecar_channels.c sidecar_frames.c
+  sidecar_pointer.c sidecar_stdin.c sidecar_writer.c ${SIDECAR_PURE_SRC})
 set_target_properties(rdp-sidecar PROPERTIES OUTPUT_NAME rdp-sidecar)
 
 target_link_libraries(rdp-sidecar PRIVATE freerdp freerdp-client winpr)
@@ -50,3 +52,8 @@ if(WIN32)
   # Sockets + crypto/security backends FreeRDP/WinPR pull in on Windows.
   target_link_libraries(rdp-sidecar PRIVATE ws2_32 crypt32 secur32 winmm bcrypt)
 endif()
+
+# Unit tests for the parts that need neither FreeRDP nor a server.
+enable_testing()
+add_executable(sidecar-test sidecar_test.c ${SIDECAR_PURE_SRC})
+add_test(NAME sidecar-test COMMAND sidecar-test)

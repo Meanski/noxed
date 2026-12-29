@@ -43,3 +43,6 @@ jobs:
           cmake --build native/rdp-spike/build --config Release
           $exe = Get-ChildItem -Recurse -Filter rdp-sidecar.exe native/rdp-spike/build | Select-Object -First 1
           if (-not $exe) { throw "rdp-sidecar.exe not produced by the build" }
+
+      - name: Test RDP sidecar
+        run: ctest --test-dir native/rdp-spike/build -C Release --output-on-failure

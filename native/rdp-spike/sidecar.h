@@ -1,11 +1,13 @@
 /*
- * Shared state between the sidecar's main loop (sidecar.c) and its channel
- * handlers (sidecar_channels.c). See sidecar.c for the stdin/stdout protocol.
+ * State shared between the sidecar's parts. See sidecar.c for the stdin/stdout
+ * protocol.
  *
- * Threads: the main thread owns every FreeRDP send and every stdout write. The
- * stdin reader thread and FreeRDP's channel threads only touch the fields
- * marked "lock" below, under SidecarShared.lock, then signal `wake` so the main
- * thread picks the change up.
+ * Threads:
+ * - The main thread owns every FreeRDP call and the framebuffer.
+ * - The writer thread (sidecar_writer.c) owns stdout.
+ * - The stdin reader (sidecar_stdin.c) and FreeRDP's channel threads only touch
+ *   the fields marked "lock" below, under SidecarShared.lock, then signal
+ *   `wake` so the main thread picks the change up.
  */
 #ifndef NOXED_RDP_SIDECAR_H
 #define NOXED_RDP_SIDECAR_H
@@ -16,41 +18,31 @@
 #include <freerdp/client/disp.h>
 #include <winpr/synch.h>
 
+#include "sidecar_input.h"
+#include "sidecar_region.h"
+#include "sidecar_writer.h"
+
 /* Clipboard text that crosses the process boundary, in UTF-8 bytes, either
  * way. rdp.ts enforces the same cap. */
 #define SIDECAR_CLIPBOARD_MAX_BYTES (1024u * 1024u)
 
-typedef enum
-{
-	SIDECAR_EV_POINTER = 0,
-	SIDECAR_EV_KEY = 1,
-	SIDECAR_EV_UNICODE = 2,
-	SIDECAR_EV_RESIZE = 3,
-	SIDECAR_EV_CLIPBOARD = 4
-} SidecarEventType;
-
-typedef struct
-{
-	UINT16 type;  /* SidecarEventType */
-	UINT16 flags; /* PTR_FLAGS_* or KBD_FLAGS_* */
-	UINT16 a;     /* pointer x | scancode | codepoint | resize width */
-	UINT16 b;     /* pointer y | resize height */
-} InputEvent;
-
-#define INPUT_QUEUE_CAP 2048
-
 typedef struct
 {
 	CRITICAL_SECTION lock;
-	HANDLE wake; /* auto-reset; set whenever a "lock" field changes */
+	/* Set whenever a "lock" field changes. Manual-reset, and reset by the main
+	 * thread before it looks at those fields: outside Windows WinPR has no
+	 * auto-reset events, it makes them manual ones that stay set forever. */
+	HANDLE wake;
 
 	/* lock: stdin → main thread */
-	InputEvent items[INPUT_QUEUE_CAP];
-	size_t head;
-	size_t tail;
+	SidecarInputQueue input;
+	BOOL acceptInput; /* set once connected; earlier input has nowhere to go */
 	BOOL eof;
 	char* localPending; /* UTF-8 from a "ct" command, not yet announced */
 	size_t localPendingLen;
+	UINT32 framesAcked;    /* newest frame the app has painted */
+	UINT32 certAnswered;   /* newest certificate question that has an answer */
+	BOOL certAccepted;
 
 	/* lock: channel threads → main thread / channel threads */
 	char* remotePending; /* UTF-8 copied in the session, not yet on stdout */
@@ -64,17 +56,43 @@ typedef struct
 	DispClientContext* disp;
 } SidecarShared;
 
+typedef enum
+{
+	SIDECAR_POINTER_DEFAULT = 0,
+	SIDECAR_POINTER_HIDDEN = 1,
+	SIDECAR_POINTER_SHAPE = 2, /* on stdout: a new shape, with its pixels */
+	SIDECAR_POINTER_CACHED = 3 /* on stdout: a shape sent before, by id */
+} SidecarPointerKind;
+
+/* Pointer ids are slots the renderer caches by; a slot is reused once FreeRDP
+ * drops the pointer in it. The server's own pointer cache is far smaller. */
+#define SIDECAR_POINTER_SLOTS 512
+
+struct s_sidecar_pointer;
+
 typedef struct
 {
 	rdpClientContext common; /* must be first: FreeRDP's client code casts to it */
-	BYTE* packed;            /* scratch buffer for stride-stripped pixels */
-	size_t packedCap;
 	SidecarShared shared;
+	SidecarWriter writer;
 
 	/* main thread only */
+	SidecarRegion dirty;
+	UINT32 framesSent;
+
+	SidecarPointerKind pointerKind;
+	struct s_sidecar_pointer* pointer; /* the shape in use, if any */
+	BOOL pointerChanged;
+	BYTE pointerSlots[SIDECAR_POINTER_SLOTS]; /* 1 = in use */
+
+	UINT32 certQuestions;
+	BOOL certRefused;
+
 	UINT32 resizeW; /* requested size; 0 = nothing pending */
 	UINT32 resizeH;
+	UINT32 resizeScale;
 	UINT64 lastResizeSent;
+	UINT64 dispDeadline; /* when to report that Display Control never came; 0 = reported */
 } SidecarContext;
 
 void sidecar_write_u32_le(BYTE* p, UINT32 v);
@@ -82,17 +100,36 @@ void sidecar_write_u32_le(BYTE* p, UINT32 v);
 BOOL sidecar_shared_init(SidecarShared* s);
 void sidecar_shared_free(SidecarShared* s);
 
+/* sidecar_stdin.c */
+DWORD WINAPI sidecar_stdin_thread(LPVOID arg);
+void sidecar_drain_input(SidecarContext* ctx);
+
+/* sidecar_frames.c */
+BOOL sidecar_end_paint(rdpContext* context);
+BOOL sidecar_desktop_resize(rdpContext* context);
+/* Sends what changed on screen, if the app is ready for another frame. */
+void sidecar_frame_pump(SidecarContext* ctx);
+
+/* sidecar_pointer.c */
+void sidecar_pointer_register(rdpContext* context);
+void sidecar_pointer_pump(SidecarContext* ctx);
+
+/* sidecar_cert.c: FreeRDP's VerifyX509Certificate callback. */
+int sidecar_verify_certificate(freerdp* instance, const BYTE* pem, size_t length, const char* host,
+                               UINT16 port, DWORD flags);
+
+/* sidecar_channels.c */
 /* PreConnect hook: subscribes to channel (dis)connect events. */
 BOOL sidecar_channels_subscribe(rdpContext* context);
-
 /* Main thread: announce the latest local clipboard text to the server. */
 void sidecar_clipboard_announce_local(SidecarContext* ctx);
-/* Main thread: write any pending remote clipboard text to stdout. FALSE when
- * stdout is gone. */
-BOOL sidecar_clipboard_flush_remote(SidecarContext* ctx);
-
-/* Main thread: send the pending resize if Display Control allows it now.
- * Returns how long to wait before trying again (INFINITE when nothing is due). */
-DWORD sidecar_resize_pump(SidecarContext* ctx);
+/* Main thread: pass any pending remote clipboard text to the app. */
+void sidecar_clipboard_flush_remote(SidecarContext* ctx);
+/* Fills in the size and scale fields of `settings` for the next connect. */
+BOOL sidecar_apply_geometry(rdpSettings* settings, UINT32 w, UINT32 h, UINT32 scale);
+/* Main thread: tell the app whether the server has Display Control, and send
+ * the pending resize if it allows it now. Returns how long to wait before
+ * trying again (INFINITE when nothing is due). */
+DWORD sidecar_display_pump(SidecarContext* ctx);
 
 #endif

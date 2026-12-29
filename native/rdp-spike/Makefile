@@ -13,9 +13,14 @@ all: rdp-spike rdp-sidecar
 rdp-spike: spike.c
 	$(CC) $(CFLAGS) -o $@ spike.c $(LDFLAGS)
 
-SIDECAR_SRC := sidecar.c sidecar_channels.c
+# No FreeRDP in these, so `make test` runs anywhere with a C compiler.
+PURE_SRC    := sidecar_input.c sidecar_pixels.c sidecar_region.c
+PURE_HDR    := sidecar_input.h sidecar_pixels.h sidecar_region.h
+SIDECAR_SRC := sidecar.c sidecar_cert.c sidecar_channels.c sidecar_frames.c sidecar_pointer.c \
+               sidecar_stdin.c sidecar_writer.c $(PURE_SRC)
+SIDECAR_HDR := sidecar.h sidecar_writer.h $(PURE_HDR)
 
-rdp-sidecar: $(SIDECAR_SRC) sidecar.h
+rdp-sidecar: $(SIDECAR_SRC) $(SIDECAR_HDR)
 	$(CC) $(CFLAGS) -o $@ $(SIDECAR_SRC) $(LDFLAGS)
 
 # Production sidecar: statically linked against the minimal FreeRDP built by
@@ -30,7 +35,7 @@ STATIC_LIBS := $(STATIC)/lib/libfreerdp-client3.a $(STATIC)/lib/libfreerdp3.a $(
                $(OPENSSL)/lib/libssl.a $(OPENSSL)/lib/libcrypto.a \
                $(JANSSON)/lib/libjansson.a
 
-rdp-sidecar-static: $(SIDECAR_SRC) sidecar.h
+rdp-sidecar-static: $(SIDECAR_SRC) $(SIDECAR_HDR)
 	$(CC) -Wall -Wextra -O2 \
 	  -I$(STATIC)/include/freerdp3 -I$(STATIC)/include/winpr3 \
 	  -o rdp-sidecar $(SIDECAR_SRC) \
@@ -38,7 +43,13 @@ rdp-sidecar-static: $(SIDECAR_SRC) sidecar.h
 	  -framework CoreFoundation -framework Foundation -framework CoreServices \
 	  -framework Security -framework IOKit
 
-clean:
-	rm -f rdp-spike rdp-sidecar *.ppm
+sidecar-test: sidecar_test.c $(PURE_SRC) $(PURE_HDR)
+	$(CC) -Wall -Wextra -O2 -o $@ sidecar_test.c $(PURE_SRC)
 
-.PHONY: clean rdp-sidecar-static
+test: sidecar-test
+	./sidecar-test
+
+clean:
+	rm -f rdp-spike rdp-sidecar sidecar-test *.ppm
+
+.PHONY: clean test rdp-sidecar-static
