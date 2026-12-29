@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { utils } from 'ssh2'
 import {
   fingerprintSha256, formatPublicKeyLine, inspectPrivateKey, mergeAuthorizedKey, parsePublicKeyFile, parsePublicKeyLine,
   publicKeyBits, validateKeyComment, validateKeyName, validatePassphrase,
 } from '../sshKeyFormat'
 import { ValidationError } from '../errors'
+import { ed25519Pair } from './ed25519Pair'
 
 // Fingerprints and sizes as printed by `ssh-keygen -lf` for these keys.
 const ED25519_LINE = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDWOXxwOmCYxtJnfHyA3y6beZZ4f+lv0N+bfuzNr97Bp me@host'
@@ -89,14 +89,14 @@ describe('public key parsing and fingerprints', () => {
 
 describe('inspectPrivateKey', () => {
   it('reads the public half and comment of an unencrypted key', () => {
-    const pair = utils.generateKeyPairSync('ed25519', { comment: 'plain@host' })
+    const pair = ed25519Pair({ comment: 'plain@host' })
     const info = inspectPrivateKey(pair.private)
     expect(info).toMatchObject({ encrypted: false, comment: 'plain@host' })
     expect(info?.publicBlob?.equals(key(pair.public).blob)).toBe(true)
   })
 
   it('detects an encrypted OpenSSH key and still reads its public half', () => {
-    const pair = utils.generateKeyPairSync('ed25519', { comment: 'c', passphrase: 'secret', cipher: 'aes256-ctr', rounds: 4 })
+    const pair = ed25519Pair({ comment: 'c', passphrase: 'secret', cipher: 'aes256-ctr', rounds: 4 })
     const info = inspectPrivateKey(pair.private)
     expect(info?.encrypted).toBe(true)
     expect(info?.publicBlob?.equals(key(pair.public).blob)).toBe(true)

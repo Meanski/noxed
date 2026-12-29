@@ -7,7 +7,7 @@ import { AuthError, ValidationError, toMessage } from './errors'
 import { isUnlocked } from './keychain'
 import { isAllowedKeyPath, isAllowedNewKeyPath, SSH_KEY_DIR } from './security'
 import {
-  fingerprintSha256, inspectPrivateKey, isReservedSshFileName, parsePublicKeyFile, publicKeyBits, publicKeyType,
+  fingerprintSha256, inspectPrivateKey, isReservedSshFileName, isWholeEd25519Line, parsePublicKeyFile, publicKeyBits, publicKeyType,
   validateKeyComment, validateKeyName, validatePassphrase,
 } from './sshKeyFormat'
 import { installPublicKey } from './sshKeyInstall'
@@ -63,13 +63,34 @@ export function validateGenerateRequest(raw: unknown): GenerateKeyRequest {
   }
 }
 
-function generatePair(request: GenerateKeyRequest): Promise<{ private: string; public: string }> {
+interface KeyPairText {
+  private: string
+  public: string
+}
+
+const MAX_GENERATE_TRIES = 20
+
+// ssh2 drops leading zero bytes of a new ed25519 public key, so about one pair
+// in 256 comes out too short for any SSH program to read. Such a pair is thrown
+// away and another one made.
+export async function generatePair(
+  request: GenerateKeyRequest,
+  generate: (request: GenerateKeyRequest) => Promise<KeyPairText> = generatePairOnce,
+): Promise<KeyPairText> {
+  for (let tries = 0; tries < MAX_GENERATE_TRIES; tries++) {
+    const pair = await generate(request)
+    if (request.type !== 'ed25519' || isWholeEd25519Line(pair.public)) return pair
+  }
+  throw new Error('Could not generate the key: every attempt came out incomplete')
+}
+
+function generatePairOnce(request: GenerateKeyRequest): Promise<KeyPairText> {
   const encryption = request.passphrase
     ? { passphrase: request.passphrase, cipher: 'aes256-ctr', rounds: KDF_ROUNDS }
     : {}
   // The async form keeps a 4096-bit RSA generation from freezing the app.
   return new Promise((resolve, reject) => {
-    const done = (err: Error | null, pair: { private: string; public: string }) => {
+    const done = (err: Error | null, pair: KeyPairText) => {
       if (err) reject(new Error(`Could not generate the key: ${err.message}`))
       else resolve(pair)
     }

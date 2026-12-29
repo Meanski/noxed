@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
 import { rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
-import { Client, Server, utils } from 'ssh2'
+import { Client, Server } from 'ssh2'
 
 // End-to-end: a real ssh2 server and client, with noxed's hostVerifier deciding.
 // Proves ssh2 waits on the async verifier and that a rejection surfaces as the
@@ -42,6 +42,7 @@ vi.mock('../keychain', () => ({ isUnlocked: () => true }))
 vi.mock('node:os', async (orig) => ({ ...(await orig<typeof import('node:os')>()), homedir: () => fakeHome }))
 
 import { describeSshError, listTrustedHostKeys, registerHostKeyHandlers, verifiedHandshake } from '../hostKeys'
+import { ed25519Pair } from './ed25519Pair'
 
 function startServer(hostKey: string): Promise<{ server: Server; port: number }> {
   const server = new Server({ hostKeys: [hostKey] }, (client) => {
@@ -71,7 +72,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 
 beforeAll(async () => {
   registerHostKeyHandlers()
-  first = await startServer(utils.generateKeyPairSync('ed25519').private)
+  first = await startServer(ed25519Pair().private)
 })
 
 afterAll(() => {
@@ -96,7 +97,7 @@ describe('host key verification over a real SSH handshake', () => {
   it('catches a different server answering on a trusted host:port', async () => {
     first.server.close()
     const impostor = await new Promise<Server>((resolve) => {
-      const s = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, (c) => {
+      const s = new Server({ hostKeys: [ed25519Pair().private] }, (c) => {
         c.on('authentication', (ctx) => ctx.accept())
         c.on('ready', () => c.end())
         c.on('error', () => { /* rejected mid-handshake */ })

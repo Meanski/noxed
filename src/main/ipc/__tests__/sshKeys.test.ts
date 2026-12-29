@@ -19,8 +19,10 @@ vi.mock('../keychain', () => ({ isUnlocked: () => unlocked.value }))
 const installPublicKey = vi.hoisted(() => vi.fn(async () => ({ status: 'installed', host: 'prod' })))
 vi.mock('../sshKeyInstall', () => ({ installPublicKey }))
 
-import { generateKey, listKeys, registerSshKeyHandlers, validateGenerateRequest } from '../sshKeys'
+import { generateKey, generatePair, listKeys, registerSshKeyHandlers, validateGenerateRequest } from '../sshKeys'
 import { AuthError, ValidationError } from '../errors'
+import { isWholeEd25519Line } from '../sshKeyFormat'
+import { ed25519Pair } from './ed25519Pair'
 
 const sshDir = join(fakeHome, '.ssh')
 const isPosix = process.platform !== 'win32'
@@ -47,6 +49,33 @@ describe('validateGenerateRequest', () => {
     expect(() => validateGenerateRequest({ name: '../x' })).toThrow(ValidationError)
     expect(() => validateGenerateRequest({ name: 'x', type: 'dsa' })).toThrow('ed25519 or rsa')
     expect(() => validateGenerateRequest(null)).toThrow(ValidationError)
+  })
+})
+
+describe('generatePair', () => {
+  const request = { name: 'k', type: 'ed25519' as const, passphrase: '', comment: 'c' }
+  const line = (keyBytes: number) => {
+    const name = Buffer.from('ssh-ed25519')
+    const u32 = (n: number) => Buffer.from([0, 0, 0, n])
+    return `ssh-ed25519 ${Buffer.concat([u32(name.length), name, u32(keyBytes), Buffer.alloc(keyBytes, 7)]).toString('base64')} c`
+  }
+
+  it('makes another pair when the public key lost its leading zero bytes', async () => {
+    const pairs = [31, 30, 32].map(n => ({ private: `private ${n}`, public: line(n) }))
+    const pair = await generatePair(request, async () => pairs.shift()!)
+    expect(pair.private).toBe('private 32')
+  })
+
+  it('gives up instead of saving a broken pair', async () => {
+    await expect(generatePair(request, async () => ({ private: 'p', public: line(31) }))).rejects.toThrow('incomplete')
+  })
+
+  it('never hands out a pair that cannot be read back', async () => {
+    for (let i = 0; i < 600; i++) {
+      const pair = await generatePair(request)
+      expect(isWholeEd25519Line(pair.public)).toBe(true)
+      expect(utils.parseKey(pair.private)).not.toBeInstanceOf(Error)
+    }
   })
 })
 
@@ -122,7 +151,7 @@ describe('listKeys', () => {
     await generateKey({ name: 'a_pair', type: 'ed25519', passphrase: '', comment: 'pair@host' })
     await generateKey({ name: 'b_locked', type: 'ed25519', passphrase: 'secret1', comment: 'locked@host' })
     rmSync(join(sshDir, 'b_locked.pub'))
-    const lonePublic = utils.generateKeyPairSync('ed25519', { comment: 'pub@host' }).public
+    const lonePublic = ed25519Pair({ comment: 'pub@host' }).public
     writeFileSync(join(sshDir, 'c_pubonly.pub'), `${lonePublic}\n`)
     writeFileSync(join(sshDir, 'config'), 'Host *\n')
     writeFileSync(join(sshDir, 'known_hosts'), 'example.com ssh-ed25519 AAAA\n')

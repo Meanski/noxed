@@ -203,6 +203,14 @@ function openSshPrivateKeyHeader(body: string): { encrypted: boolean; publicBlob
   }
 }
 
+// An ed25519 public key line decodes to the type name and exactly 32 key bytes.
+const ED25519_BLOB_BYTES = 4 + 'ssh-ed25519'.length + 4 + 32
+
+/** Whether a public key line holds a whole ed25519 key. */
+export function isWholeEd25519Line(line: string): boolean {
+  return Buffer.from(line.split(' ')[1] ?? '', 'base64').length === ED25519_BLOB_BYTES
+}
+
 /** Facts about a private key file's text, or null if it isn't a private key. */
 export function inspectPrivateKey(text: string): PrivateKeyInfo | null {
   if (!/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text)) return null
