@@ -11,6 +11,11 @@ vi.mock('node:child_process', () => ({
 vi.mock('node:fs', () => ({
   existsSync: vi.fn(() => true),
 }))
+vi.mock('../rdpCertificates', () => ({ verifyRdpCertificate: vi.fn() }))
+vi.mock('../rdpDisplay', () => ({
+  connectGeometry: vi.fn((_host: string, _port: number, wanted: unknown) => wanted),
+  rememberDisplayControl: vi.fn(),
+}))
 vi.mock('@electron-toolkit/utils', () => ({
   is: { dev: true },
 }))
@@ -24,9 +29,18 @@ import {
   isValidInputLine,
   encodeClipboardCommand,
   decodeRemoteClipboard,
-  MAX_CLIPBOARD_BYTES,
 } from '../rdp'
+import { verifyRdpCertificate } from '../rdpCertificates'
+import { connectGeometry, rememberDisplayControl } from '../rdpDisplay'
+import { MAX_CLIPBOARD_BYTES } from '../rdpStream'
 import { ValidationError, NotFoundError, OwnershipError, ConnectionError } from '../errors'
+import {
+  certificateMessage,
+  clipboardMessage as clip,
+  cursorMessage,
+  displayControlMessage,
+  frameMessage as frame,
+} from './rdpStreamMessages'
 
 registerRdpHandlers()
 
@@ -77,38 +91,6 @@ function connect(config: Record<string, unknown> = VALID_CONFIG, event: FakeEven
   return { proc, id, event }
 }
 
-/** Builds a valid NXF2 dirty-rect frame: 32-byte header + w*h*4 RGBA bytes.
- *  Defaults to a full-desktop rect at the origin (descW/descH = w/h). */
-function frame(
-  w: number,
-  h: number,
-  fill = 0xab,
-  opts: { x?: number; y?: number; descW?: number; descH?: number } = {},
-): Buffer {
-  const { x = 0, y = 0, descW = w, descH = h } = opts
-  const data = Buffer.alloc(w * h * 4, fill)
-  const head = Buffer.alloc(32)
-  head.write('NXF2', 0, 'ascii')
-  head.writeUInt32LE(descW, 4)
-  head.writeUInt32LE(descH, 8)
-  head.writeUInt32LE(x, 12)
-  head.writeUInt32LE(y, 16)
-  head.writeUInt32LE(w, 20)
-  head.writeUInt32LE(h, 24)
-  head.writeUInt32LE(data.length, 28)
-  return Buffer.concat([head, data])
-}
-
-/** Builds an NXC1 clipboard message: 8-byte header + UTF-8 payload. A
- *  `declaredLen` overrides the header length to model a lying sidecar. */
-function clip(payload: string | Buffer, declaredLen?: number): Buffer {
-  const data = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : payload
-  const head = Buffer.alloc(8)
-  head.write('NXC1', 0, 'ascii')
-  head.writeUInt32LE(declaredLen ?? data.length, 4)
-  return Buffer.concat([head, data])
-}
-
 /** Lets queued promise callbacks (the async clipboard read) run. */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -138,14 +120,26 @@ describe('rdp:connect validation', () => {
   it('spawns the sidecar with defaults when optional numbers are absent', () => {
     connect()
     const [, args, opts] = (spawn as Mock).mock.calls.at(-1)!
-    expect(args).toEqual(['rdp.example.com', '3389', 'admin', '1280', '800'])
+    expect(args).toEqual(['rdp.example.com', '3389', 'admin', '1280', '800', '100'])
     expect(opts).toEqual({ stdio: ['pipe', 'pipe', 'pipe'] })
   })
 
   it('clamps out-of-range port, width, and height', () => {
     connect({ ...VALID_CONFIG, port: 99_999, width: 100, height: 100_000 })
     const [, args] = (spawn as Mock).mock.calls.at(-1)!
-    expect(args).toEqual(['rdp.example.com', '65535', 'admin', '200', '7680'])
+    expect(args).toEqual(['rdp.example.com', '65535', 'admin', '200', '7680', '100'])
+  })
+
+  it('asks for the size and scale that suit the server', () => {
+    ;(connectGeometry as Mock).mockReturnValueOnce({ width: 1440, height: 900, scale: 100 })
+    connect({ ...VALID_CONFIG, width: 2880, height: 1800, scale: 200 })
+    expect(connectGeometry).toHaveBeenLastCalledWith('rdp.example.com', 3389, { width: 2880, height: 1800, scale: 200 })
+    expect((spawn as Mock).mock.calls.at(-1)![1].slice(3)).toEqual(['1440', '900', '100'])
+  })
+
+  it('refuses a password that would spill into the command stream', () => {
+    const smuggled = { ...VALID_CONFIG, password: 'a\nca 1 1' }
+    expect(() => handler('rdp:connect')(makeEvent(), smuggled)).toThrow(ValidationError)
   })
 
   it('writes the password to stdin and keeps it open for input', () => {
@@ -179,7 +173,9 @@ describe('rdp:input', () => {
     ['oversized number', 'mv 1234567 2'],
     ['non-ASCII padding', '\u0800'.repeat(85) + 'mv 1 2'],
     ['clipboard text, which only main composes', 'ct 5'],
-    ['a resize below the minimum desktop', 'rs 199 600'],
+    ['a certificate answer, which only main composes', 'ca 1 1'],
+    ['a frame acknowledgement, which has its own channel', 'ak 1'],
+    ['a resize below the minimum desktop', 'rs 199 600 100'],
   ])('drops a line that does not match the input grammar (%s)', (_label, line) => {
     const { proc, id, event } = connect()
     onHandler('rdp:input')(event, id, line)
@@ -188,7 +184,7 @@ describe('rdp:input', () => {
 
   it('accepts every verb in the grammar, including negative wheel deltas', () => {
     const { proc, id, event } = connect()
-    for (const line of ['md 1 2 0', 'mu 1 2 1', 'mw 5 5 -120', 'kd 72 1', 'ku 72 1', 'uc 1 233', 'rs 1920 1080']) {
+    for (const line of ['md 1 2 0', 'mu 1 2 1', 'mw 5 5 -120', 'kd 72 1', 'ku 72 1', 'uc 1 233', 'ks 6', 'rs 1920 1080 150']) {
       onHandler('rdp:input')(event, id, line)
       expect(proc.stdin.write).toHaveBeenLastCalledWith(line + '\n')
     }
@@ -209,82 +205,119 @@ describe('rdp:input', () => {
   })
 })
 
-describe('frame stream parsing', () => {
-  it('forwards a complete frame (desktop dims, rect, pixels) to the renderer', () => {
+describe('screen updates', () => {
+  const ack = (event: FakeEvent, id: unknown, seq: unknown) => onHandler('rdp:ack')(event, id, seq)
+
+  it('forwards frames and pointer shapes to the renderer', () => {
     const { proc, id, event } = connect()
-    proc.stdout.emit('data', frame(2, 2, 0xab, { x: 4, y: 6, descW: 8, descH: 8 }))
-    expect(event.sender.send).toHaveBeenCalledTimes(1)
-    const [channel, sentId, { descW, descH, x, y, w, h, pixels }] = event.sender.send.mock.calls[0]
-    expect(channel).toBe('rdp:frame')
-    expect(sentId).toBe(id)
-    expect([descW, descH]).toEqual([8, 8])
-    expect([x, y]).toEqual([4, 6])
-    expect([w, h]).toEqual([2, 2])
-    expect(pixels as Buffer).toHaveLength(16)
-  })
-
-  it('buffers partial frames across chunks', () => {
-    const { proc, event } = connect()
-    const full = frame(3, 2)
-    proc.stdout.emit('data', full.subarray(0, 10)) // partial header
-    expect(event.sender.send).not.toHaveBeenCalled()
-    proc.stdout.emit('data', full.subarray(10, 20)) // header complete, pixels partial
-    expect(event.sender.send).not.toHaveBeenCalled()
-    proc.stdout.emit('data', full.subarray(20))
-    expect(event.sender.send).toHaveBeenCalledTimes(1)
-    expect(event.sender.send.mock.calls[0][2].w).toBe(3) // rect width
-  })
-
-  it('drains multiple frames from a single chunk', () => {
-    const { proc, event } = connect()
-    proc.stdout.emit('data', Buffer.concat([frame(1, 1, 0x01), frame(2, 1, 0x02)]))
-    expect(event.sender.send).toHaveBeenCalledTimes(2)
-    expect(event.sender.send.mock.calls[0][2].w).toBe(1) // rect width
-    expect(event.sender.send.mock.calls[1][2].w).toBe(2)
-  })
-
-  it('resyncs past stray bytes before a frame', () => {
-    const { proc, event } = connect()
-    proc.stdout.emit('data', Buffer.concat([Buffer.from('some library log line here'), frame(1, 1)]))
-    expect(event.sender.send).toHaveBeenCalledTimes(1)
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('resync'))
-  })
-
-  it('drops junk with no magic while keeping a possible split-magic tail', () => {
-    const { proc, event } = connect()
-    proc.stdout.emit('data', Buffer.from('x'.repeat(40))) // >= header size, no NXF2 anywhere
-    expect(event.sender.send).not.toHaveBeenCalled()
-    // Next frame still parses even though a junk tail was retained.
-    proc.stdout.emit('data', frame(1, 1))
-    expect(event.sender.send).toHaveBeenCalledTimes(1)
-  })
-
-  it('rejects an implausible header (zero dims) and resyncs to the next frame', () => {
-    const { proc, event } = connect()
-    const bogus = Buffer.alloc(32)
-    bogus.write('NXF2', 0, 'ascii') // descW/descH/w/h/dataLen all zero
-    proc.stdout.emit('data', Buffer.concat([bogus, frame(1, 1)]))
-    expect(event.sender.send).toHaveBeenCalledTimes(1)
-  })
-
-  it('rejects a header whose dataLen does not match w*h*4', () => {
-    const { proc, event } = connect()
-    const bad = Buffer.alloc(32)
-    bad.write('NXF2', 0, 'ascii')
-    bad.writeUInt32LE(2, 4) // descW
-    bad.writeUInt32LE(2, 8) // descH
-    bad.writeUInt32LE(2, 20) // w
-    bad.writeUInt32LE(2, 24) // h
-    bad.writeUInt32LE(15, 28) // dataLen — should be 16
-    proc.stdout.emit('data', Buffer.concat([bad, frame(1, 1)]))
-    expect(event.sender.send).toHaveBeenCalledTimes(1)
-    expect(event.sender.send.mock.calls[0][2].w).toBe(1) // rect width
+    proc.stdout.emit('data', Buffer.concat([frame(8, 8, { seq: 1, rects: [[4, 6, 2, 2]] }), cursorMessage(1)]))
+    expect(event.sender.send.mock.calls).toEqual([
+      ['rdp:frame', id, expect.objectContaining({ seq: 1, descW: 8, descH: 8, rects: [{ x: 4, y: 6, w: 2, h: 2 }] })],
+      ['rdp:cursor', id, { kind: 'hidden' }],
+    ])
   })
 
   it('does not send frames to a destroyed sender', () => {
     const { proc, event } = connect(VALID_CONFIG, makeEvent(true))
     proc.stdout.emit('data', frame(1, 1))
     expect(event.sender.send).not.toHaveBeenCalled()
+  })
+
+  it('logs stray bytes, up to a limit', () => {
+    const { proc } = connect()
+    for (let i = 0; i < 20; i++) proc.stdout.emit('data', Buffer.from('some library log line'))
+    const logged = (console.error as Mock).mock.calls.filter(([line]) => String(line).includes('stray bytes'))
+    expect(logged).toHaveLength(5)
+  })
+
+  it('passes on that a frame was painted, once', () => {
+    const { proc, id, event } = connect()
+    proc.stdout.emit('data', Buffer.concat([frame(1, 1, { seq: 1 }), frame(1, 1, { seq: 2 })]))
+    ack(event, id, 2)
+    ack(event, id, 2)
+    ack(event, id, 1)
+    expect(proc.stdin.write.mock.calls.slice(1)).toEqual([['ak 2\n']])
+  })
+
+  it.each([
+    ['a frame never sent', 2],
+    ['a fraction', 0.5],
+    ['zero', 0],
+    ['a string', '1'],
+    ['nothing', undefined],
+  ])('ignores an acknowledgement of %s', (_label, seq) => {
+    const { proc, id, event } = connect()
+    proc.stdout.emit('data', frame(1, 1, { seq: 1 }))
+    ack(event, id, seq)
+    expect(proc.stdin.write).toHaveBeenCalledTimes(1) // password only
+  })
+
+  it('ignores acknowledgements from another window', () => {
+    const { proc, id } = connect()
+    proc.stdout.emit('data', frame(1, 1, { seq: 1 }))
+    ack(makeEvent(), id, 1)
+    expect(proc.stdin.write).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not hold acknowledgements up behind a clipboard read', () => {
+    ;(clipboard.readText as Mock).mockReturnValue(new Promise(() => {}))
+    const { proc, id, event } = connect()
+    proc.stdout.emit('data', frame(1, 1, { seq: 1 }))
+    onHandler('rdp:clipboard-sync')(event, id)
+    ack(event, id, 1)
+    expect(proc.stdin.write).toHaveBeenLastCalledWith('ak 1\n')
+  })
+})
+
+describe('display control', () => {
+  it('remembers whether the server has it and says so when text will be small', () => {
+    const { proc, id, event } = connect({ ...VALID_CONFIG, scale: 200 })
+    proc.stdout.emit('data', displayControlMessage(0))
+    expect(rememberDisplayControl).toHaveBeenLastCalledWith('rdp.example.com', 3389, false)
+    expect(event.sender.send).toHaveBeenCalledWith('rdp:scale-unsupported', id)
+  })
+
+  it('stays quiet when nothing needed scaling or the server can', () => {
+    const plain = connect()
+    plain.proc.stdout.emit('data', displayControlMessage(0))
+    expect(plain.event.sender.send).not.toHaveBeenCalled()
+    const scaled = connect({ ...VALID_CONFIG, scale: 200 })
+    scaled.proc.stdout.emit('data', displayControlMessage(1))
+    expect(rememberDisplayControl).toHaveBeenLastCalledWith('rdp.example.com', 3389, true)
+    expect(scaled.event.sender.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('server certificate', () => {
+  it.each([[true, 'ca 3 1\n'], [false, 'ca 3 0\n']])('answers the sidecar when the decision is %s', async (accepted, line) => {
+    ;(verifyRdpCertificate as Mock).mockResolvedValueOnce(accepted)
+    const { proc } = connect()
+    proc.stdout.emit('data', certificateMessage(3, 'rdp.example.com', 3389, 'PEM'))
+    await flush()
+    expect(verifyRdpCertificate).toHaveBeenLastCalledWith(
+      { question: 3, host: 'rdp.example.com', port: 3389, pem: 'PEM' },
+      expect.any(AbortSignal),
+    )
+    expect(proc.stdin.write).toHaveBeenLastCalledWith(line)
+  })
+
+  it.each([
+    ['is disconnected', (s: ReturnType<typeof connect>) => handler('rdp:disconnect')(s.event, s.id)],
+    ['exits', (s: ReturnType<typeof connect>) => s.proc.emit('exit', 1)],
+  ])('stops asking when the session %s, and never answers it', async (_label, end) => {
+    let signal: AbortSignal | undefined
+    let decide: (accepted: boolean) => void = () => {}
+    ;(verifyRdpCertificate as Mock).mockImplementationOnce((_asked, ended: AbortSignal) => {
+      signal = ended
+      return new Promise((resolve) => { decide = resolve })
+    })
+    const session = connect()
+    session.proc.stdout.emit('data', certificateMessage(1, 'rdp.example.com', 3389, 'PEM'))
+    end(session)
+    expect(signal?.aborted).toBe(true)
+    decide(true)
+    await flush()
+    expect(session.proc.stdin.write).toHaveBeenCalledTimes(1) // password only
   })
 })
 
@@ -386,19 +419,18 @@ describe('rdp:disconnect and session ownership', () => {
 })
 
 describe('isValidInputLine', () => {
-  it('accepts a resize within the desktop bounds', () => {
-    expect(isValidInputLine('rs 200 200')).toBe(true)
-    expect(isValidInputLine('rs 7680 7680')).toBe(true)
-  })
+  it.each(['rs 200 200 100', 'rs 7680 7680 500', 'mv 0 7680', 'md 5 5 4', 'mw 1 1 -255', 'ks 0', 'kd 255 1', 'uc 0 65535'])(
+    'accepts numbers at their limits (%s)',
+    (line) => {
+      expect(isValidInputLine(line)).toBe(true)
+    },
+  )
 
   it.each([
-    ['too narrow', 'rs 199 800'],
-    ['too short', 'rs 800 199'],
-    ['wider than frames may be', 'rs 7681 800'],
-    ['negative', 'rs -800 600'],
-    ['missing height', 'rs 800'],
-    ['an extra number', 'rs 800 600 1'],
-  ])('rejects a resize that is %s', (_label, line) => {
+    'rs 199 800 100', 'rs 800 199 100', 'rs 7681 800 100', 'rs -800 600 100', 'rs 800 600 99', 'rs 800 600 501',
+    'rs 800 600', 'rs 800 600 100 1', 'mv -1 5', 'mv 7681 5', 'md 5 5 5', 'mw 1 1 256', 'ks 8', 'kd 256 0',
+    'kd 30 2', 'uc 2 65', 'uc 1 65536',
+  ])('rejects numbers out of range (%s)', (line) => {
     expect(isValidInputLine(line)).toBe(false)
   })
 
@@ -445,22 +477,12 @@ describe('clipboard from the session (NXC1 on stdout)', () => {
   it('buffers a message split across chunks and keeps frames around it', () => {
     const { proc, event } = connect()
     const stream = Buffer.concat([frame(1, 1), clip('split me'), frame(2, 1)])
-    proc.stdout.emit('data', stream.subarray(0, 40))
-    proc.stdout.emit('data', stream.subarray(40, 45))
+    proc.stdout.emit('data', stream.subarray(0, 48))
+    proc.stdout.emit('data', stream.subarray(48, 56))
     expect(clipboard.writeText).not.toHaveBeenCalled()
-    proc.stdout.emit('data', stream.subarray(45))
+    proc.stdout.emit('data', stream.subarray(56))
     expect(clipboard.writeText).toHaveBeenCalledWith('split me')
     expect(event.sender.send).toHaveBeenCalledTimes(2)
-  })
-
-  it.each([
-    ['over the cap', MAX_CLIPBOARD_BYTES + 1],
-    ['zero', 0],
-  ])('rejects a declared length that is %s and resyncs to the next message', (_label, len) => {
-    const { proc, event } = connect()
-    proc.stdout.emit('data', Buffer.concat([clip('', len), frame(1, 1)]))
-    expect(clipboard.writeText).not.toHaveBeenCalled()
-    expect(event.sender.send).toHaveBeenCalledTimes(1)
   })
 
   it('drops text that is not valid UTF-8 and carries on', () => {
@@ -470,11 +492,6 @@ describe('clipboard from the session (NXC1 on stdout)', () => {
     expect(event.sender.send).toHaveBeenCalledTimes(1)
   })
 
-  it('resyncs past stray bytes to a clipboard message', () => {
-    const { proc } = connect()
-    proc.stdout.emit('data', Buffer.concat([Buffer.from('log noise'), clip('after noise')]))
-    expect(clipboard.writeText).toHaveBeenCalledWith('after noise')
-  })
 })
 
 describe('rdp:clipboard-sync', () => {

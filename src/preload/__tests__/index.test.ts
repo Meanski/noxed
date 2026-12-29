@@ -379,7 +379,8 @@ describe('rdp', () => {
   })
 
   it('forwards input and clipboard sync as one-way sends', () => {
-    expectSend(api.rdp.sendInput, ['rdp-1', 'rs 1920 1080'], 'rdp:input')
+    expectSend(api.rdp.sendInput, ['rdp-1', 'rs 1920 1080 100'], 'rdp:input')
+    expectSend(api.rdp.ackFrame, ['rdp-1', 7], 'rdp:ack')
     expectSend(api.rdp.syncClipboard, ['rdp-1'], 'rdp:clipboard-sync')
   })
 
@@ -387,9 +388,19 @@ describe('rdp', () => {
     const pixels = new Uint8Array([1, 2, 3])
     expectSubscription(api.rdp.onFrame, 'rdp:frame', [
       'rdp-1',
-      { descW: 800, descH: 600, x: 10, y: 20, w: 30, h: 40, pixels },
+      { seq: 1, descW: 800, descH: 600, rects: [{ x: 10, y: 20, w: 30, h: 40 }], pixels },
     ])
+    expectSubscription(api.rdp.onCursor, 'rdp:cursor', ['rdp-1', { kind: 'cached', id: 3 }])
+    expectSubscription(api.rdp.onScaleUnsupported, 'rdp:scale-unsupported', ['rdp-1'])
     expectSubscription(api.rdp.onClose, 'rdp:closed', ['rdp-1', 'lost'])
+  })
+})
+
+describe('rdpCertificates', () => {
+  it('answers prompts and forwards them with their dismissals', () => {
+    expectInvoke(api.rdpCertificates.respond, ['req-1', 'trust'], 'rdp:cert-respond')
+    expectSubscription(api.rdpCertificates.onPrompt, 'rdp:cert-prompt', [{ requestId: 'req-1' }])
+    expectSubscription(api.rdpCertificates.onDismiss, 'rdp:cert-dismiss', ['req-1'])
   })
 })
 

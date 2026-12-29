@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { desktopSizeFor, fitSize } from '../rdpLayout'
+import { desktopSizeFor, displaySize, fitSize, scaleFactorFor } from '../rdpLayout'
 
 describe('desktopSizeFor', () => {
   it('asks for physical pixels, rounded down to even numbers', () => {
@@ -40,5 +40,36 @@ describe('fitSize', () => {
   it('returns null when either size is empty', () => {
     expect(fitSize({ width: 0, height: 600 }, { width: 800, height: 600 })).toBeNull()
     expect(fitSize({ width: 800, height: 600 }, { width: 0, height: 0 })).toBeNull()
+  })
+})
+
+describe('scaleFactorFor', () => {
+  it.each([
+    [1, 100],
+    [1.25, 125],
+    [2, 200],
+    [3, 300],
+    [1.4, 125], // between steps: the one below
+    [1.9999, 200], // rounding in the ratio itself
+  ])('turns a ratio of %f into %i percent', (dpr, scale) => {
+    expect(scaleFactorFor(dpr)).toBe(scale)
+  })
+
+  it('stays within what the protocol allows', () => {
+    expect(scaleFactorFor(0.5)).toBe(100)
+    expect(scaleFactorFor(8)).toBe(500)
+    expect(scaleFactorFor(Number.NaN)).toBe(100)
+  })
+})
+
+describe('displaySize', () => {
+  it('draws a desktop made for the pane pixel for pixel, not stretched over the odd one', () => {
+    expect(displaySize({ width: 900.5, height: 601 }, { width: 1800, height: 1202 }, 2)).toEqual({ width: 900, height: 601 })
+    expect(displaySize({ width: 1001, height: 701 }, { width: 1000, height: 700 }, 1)).toEqual({ width: 1000, height: 700 })
+  })
+
+  it('fits any other desktop to the pane', () => {
+    expect(displaySize({ width: 900, height: 600 }, { width: 900, height: 600 }, 2)).toEqual({ width: 900, height: 600 })
+    expect(displaySize({ width: 100, height: 100 }, { width: 200, height: 200 }, 1)).toEqual({ width: 100, height: 100 })
   })
 })

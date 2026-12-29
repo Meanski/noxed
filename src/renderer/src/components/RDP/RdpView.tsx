@@ -1,28 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Tab } from '../../store'
 import { useAppStore } from '../../store'
+import { useDevicePixelRatio } from '../../lib/useDevicePixelRatio'
 import { useElementSize } from '../../lib/useElementSize'
-import { keyCommand, PASTE_CHORD, scancodeFor, type Scancode } from './scancodes'
-import { desktopSizeFor, FALLBACK_DESKTOP, fitSize, type Size } from './rdpLayout'
+import { CursorCache, cursorStyle, type CursorLook } from './rdpCursor'
+import { FramePainter } from './framePainter'
+import { RdpInput } from './rdpInput'
+import { desktopSizeFor, displaySize, FALLBACK_DESKTOP, scaleFactorFor, type Size } from './rdpLayout'
 
 // Interactive RDP desktop: the FreeRDP sidecar streams RGBA frames over IPC and
-// we blit each one to a canvas; mouse and keyboard events are translated to the
-// sidecar's stdin input grammar (see sidecar.c) and sent back. The session
-// follows the pane's size (Display Control) and the canvas is scaled to fit
-// whenever it doesn't. Clipboard text syncs both ways: main writes what is
-// copied in the session to the local clipboard, and we ask main to offer the
-// local clipboard to the session on focus and paste.
+// framePainter.ts blits them to a canvas; rdpInput.ts translates mouse and
+// keyboard events to the sidecar's stdin input grammar (see sidecar.c). The
+// session follows the pane's size and the display's scale (Display Control) and
+// the canvas is scaled to fit whenever it doesn't. Clipboard text syncs both
+// ways: main writes what is copied in the session to the local clipboard, and
+// we ask main to offer the local clipboard to the session on focus and paste.
 
 type Status = 'connecting' | 'connected' | 'error' | 'closed'
 
-// Browser wheel deltas are pixels for most devices; one physical mouse-wheel
-// notch is ~100px in Chromium. Trackpads emit many small deltas, so we
-// accumulate and only send a 120-unit RDP notch per WHEEL_NOTCH_PX scrolled.
-const WHEEL_NOTCH_PX = 100
-// WheelEvent.deltaMode → pixels per unit (0=pixel, 1=line, 2=page).
-const WHEEL_MODE_PX = [1, 40, 300]
-// React button (0=left, 1=middle, 2=right) → sidecar button (0=left, 1=right, 2=middle).
-const SIDECAR_BUTTON: Record<number, number> = { 0: 0, 1: 2, 2: 1 }
 // Wait for the pane to settle before asking the server to re-layout its
 // desktop; each resize re-activates the session.
 const RESIZE_DEBOUNCE_MS = 300
@@ -37,21 +32,24 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
   // Current live session id, mirrored from the connect effect so the DOM event
   // handlers (outside the effect) can address the sidecar.
   const rdpIdRef = useRef<string | null>(null)
-  // rAF-coalesced pointer move: moves fire far faster than we need to send them.
-  const moveRaf = useRef(0)
-  const pendingMove = useRef<[number, number] | null>(null)
-  const wheelAccum = useRef(0)
-  // Keys currently held on the remote. Released on blur, otherwise a key held
-  // while focus leaves the pane (e.g. Ctrl then Cmd-Tab) stays stuck down.
-  const heldKeys = useRef(new Map<string, Scancode>())
+  // The scale last asked for; unlike the size, no frame reports it back.
+  const scaleRef = useRef(0)
   const sessions = useAppStore((s) => s.sessions)
   const [status, setStatus] = useState<Status>('connecting')
   const [message, setMessage] = useState<string>('')
   const [capturing, setCapturing] = useState(false)
+  const [cursor, setCursor] = useState<CursorLook>('default')
   // The remote desktop size, mirrored from the canvas backing store so the
   // fit-to-pane style re-renders when a resize lands.
   const [desktop, setDesktop] = useState<Size | null>(null)
   const pane = useElementSize(containerRef)
+  const devicePixelRatio = useDevicePixelRatio()
+
+  const send = (line: string): void => {
+    const id = rdpIdRef.current
+    if (id) window.api.rdp.sendInput(id, line)
+  }
+  const [input] = useState(() => new RdpInput(send, window.api.platform === 'darwin'))
 
   useEffect(() => {
     const session = sessions.find((s) => s.id === tab.sessionId)
@@ -63,43 +61,36 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
 
     let rdpId: string | null = null
     let disposed = false
-    const offFns: Array<() => void> = []
+    const cursors = new CursorCache()
+    const painter = new FramePainter(
+      () => canvasRef.current,
+      (lastSeq, size) => {
+        if (rdpId) window.api.rdp.ackFrame(rdpId, lastSeq)
+        setDesktop((d) => (d?.width === size.width && d.height === size.height ? d : size))
+        setStatus((s) => (s === 'connecting' ? 'connected' : s))
+      },
+    )
 
-    // Each frame is one dirty rectangle. Apply it straight away — we must NOT
-    // coalesce to "latest wins" like a full-frame stream would, or we'd drop
-    // regions and paint a torn desktop. Each putImageData is just the changed
-    // sub-rect, so this stays cheap even at full Retina resolution.
-    const paint = (
-      id: string,
-      frame: { descW: number; descH: number; x: number; y: number; w: number; h: number; pixels: Uint8Array },
-    ) => {
-      if (id !== rdpId || disposed) return
-      const canvas = canvasRef.current
-      if (!canvas) return
-      // Size the canvas once to the desktop. Resizing clears it, but the server
-      // sends a full-desktop rect on first paint (and after any resize) anyway.
-      if (canvas.width !== frame.descW || canvas.height !== frame.descH) {
-        canvas.width = frame.descW
-        canvas.height = frame.descH
-        setDesktop({ width: frame.descW, height: frame.descH })
-      }
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      // pixels is RGBA (sidecar already swizzled + forced alpha). Copy into a
-      // fresh clamped array so ImageData gets a plain ArrayBuffer-backed view.
-      const img = new ImageData(new Uint8ClampedArray(frame.pixels), frame.w, frame.h)
-      ctx.putImageData(img, frame.x, frame.y)
-      setStatus((s) => (s === 'connected' ? s : 'connected'))
-    }
-
-    offFns.push(
-      window.api.rdp.onFrame(paint),
+    const offFns = [
+      window.api.rdp.onFrame((id, frame) => {
+        if (id === rdpId) painter.push(frame)
+      }),
+      window.api.rdp.onCursor((id, shape) => {
+        if (id === rdpId) setCursor(cursors.resolve(shape))
+      }),
+      window.api.rdp.onScaleUnsupported((id) => {
+        if (id !== rdpId) return
+        useAppStore.getState().addNotification({
+          type: 'info',
+          message: `${session.host} can't enlarge its text for this display. noxed will use a lower resolution the next time you connect, so it's easier to read.`,
+        })
+      }),
       window.api.rdp.onClose((id, error) => {
         if (id !== rdpId) return
         setStatus(error ? 'error' : 'closed')
         if (error) setMessage(error)
       }),
-    )
+    ]
 
     ;(async () => {
       try {
@@ -114,6 +105,7 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
         }
         const rect = containerRef.current?.getBoundingClientRect()
         const size = (rect && desktopSizeFor(rect.width, rect.height, window.devicePixelRatio)) ?? FALLBACK_DESKTOP
+        const scale = scaleFactorFor(window.devicePixelRatio)
         const id = await window.api.rdp.connect({
           host: session.host,
           // RDP connections store 3389; fall back for non-RDP hosts opened ad hoc.
@@ -122,6 +114,7 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
           password,
           width: size.width,
           height: size.height,
+          scale,
         })
         if (disposed) {
           // Component was unmounted while connect was in progress
@@ -129,6 +122,7 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
         } else {
           rdpId = id
           rdpIdRef.current = id
+          scaleRef.current = scale
         }
       } catch (err) {
         if (!disposed) {
@@ -141,36 +135,40 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
     return () => {
       disposed = true
       rdpIdRef.current = null
-      heldKeys.current.clear()
-      if (moveRaf.current) cancelAnimationFrame(moveRaf.current)
-      moveRaf.current = 0
+      input.dispose()
+      painter.dispose()
       offFns.forEach((off) => off())
       if (rdpId) window.api.rdp.disconnect(rdpId).catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.sessionId])
 
-  // --- input plumbing (pointer + keyboard → sidecar stdin) -------------------
-  const send = (line: string): void => {
-    const id = rdpIdRef.current
-    if (id) window.api.rdp.sendInput(id, line)
-  }
-
-  // Follow the pane: once it has been still for RESIZE_DEBOUNCE_MS, ask the
-  // session for a matching desktop. Servers without Display Control ignore
-  // this, and the canvas keeps scaling to fit instead.
+  // Follow the pane and the display it is on: once they have been still for
+  // RESIZE_DEBOUNCE_MS, ask the session for a matching desktop. Servers without
+  // Display Control ignore this, and the canvas keeps scaling to fit instead.
   useEffect(() => {
     if (status !== 'connected') return
-    const target = desktopSizeFor(pane.width, pane.height, window.devicePixelRatio)
+    const target = desktopSizeFor(pane.width, pane.height, devicePixelRatio)
     if (!target) return // hidden tab: keep the current desktop
+    const scale = scaleFactorFor(devicePixelRatio)
     const timer = setTimeout(() => {
       const canvas = canvasRef.current
-      if (canvas?.width === target.width && canvas.height === target.height) return
-      send(`rs ${target.width} ${target.height}`)
+      const sized = canvas?.width === target.width && canvas.height === target.height
+      if (sized && scaleRef.current === scale) return
+      scaleRef.current = scale
+      send(`rs ${target.width} ${target.height} ${scale}`)
     }, RESIZE_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane.width, pane.height, status])
+  }, [pane.width, pane.height, devicePixelRatio, status])
+
+  // Switching tabs hides the pane without a blur event, so let go of the
+  // keyboard here; a hidden session must not keep keys pressed or take typing.
+  const hidden = pane.width === 0
+  useEffect(() => {
+    if (!hidden) return
+    input.releaseAll()
+    keyInputRef.current?.blur()
+  }, [hidden, input])
 
   const syncClipboard = (): void => {
     const id = rdpIdRef.current
@@ -178,14 +176,11 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
   }
 
   // A local paste — Cmd+V (Cmd shortcuts stay local) or the Edit menu. Offer
-  // the local text first, then press Ctrl+V in the session so it pastes that
-  // text. If V is already held remotely, the user's own Ctrl+V was forwarded
-  // as keys and the session pastes on its own; a chord would paste twice.
+  // the local text first, so the session pastes that text.
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>): void => {
     e.preventDefault()
     syncClipboard()
-    if (heldKeys.current.has('KeyV')) return
-    for (const line of PASTE_CHORD) send(line)
+    input.paste()
   }
 
   // Map a mouse event to desktop pixel coordinates. The canvas backing store is
@@ -196,58 +191,39 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
     if (!canvas?.width || !canvas.height) return null
     const rect = canvas.getBoundingClientRect()
     if (!rect.width || !rect.height) return null
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * canvas.width)
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * canvas.height)
+    const x = Math.floor(((e.clientX - rect.left) / rect.width) * canvas.width)
+    const y = Math.floor(((e.clientY - rect.top) / rect.height) * canvas.height)
     return [
       Math.min(canvas.width - 1, Math.max(0, x)),
       Math.min(canvas.height - 1, Math.max(0, y)),
     ]
   }
 
-  const onPointerMove = (e: React.MouseEvent): void => {
-    const p = toDesktop(e)
-    if (!p) return
-    pendingMove.current = p
-    if (!moveRaf.current) {
-      moveRaf.current = requestAnimationFrame(() => {
-        moveRaf.current = 0
-        const m = pendingMove.current
-        pendingMove.current = null
-        if (m) send(`mv ${m[0]} ${m[1]}`)
-      })
-    }
+  const onPointerMove = (e: React.PointerEvent): void => {
+    const at = toDesktop(e)
+    if (at) input.pointerMove(at, e.buttons)
   }
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>): void => {
-    const button = SIDECAR_BUTTON[e.button]
-    if (button === undefined) return
     keyInputRef.current?.focus() // so keyboard events land on this pane
     // Capture so the matching button-up still reaches us when the pointer is
     // released outside the canvas; otherwise the remote button stays held.
     e.currentTarget.setPointerCapture?.(e.pointerId)
-    const p = toDesktop(e)
-    if (!p) return
-    send(`md ${p[0]} ${p[1]} ${button}`)
+    const at = toDesktop(e)
+    if (!at) return
+    input.syncModifiers(e)
+    input.pointerButtons(at, e.buttons)
   }
 
-  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>): void => {
-    const button = SIDECAR_BUTTON[e.button]
-    if (button === undefined) return
-    const p = toDesktop(e)
-    if (!p) return
-    send(`mu ${p[0]} ${p[1]} ${button}`)
+  const onPointerUp = (e: React.PointerEvent): void => {
+    const at = toDesktop(e)
+    if (at) input.pointerButtons(at, e.buttons)
+    else input.releaseButtons()
   }
 
   const onWheel = (e: React.WheelEvent): void => {
-    const p = toDesktop(e)
-    if (!p) return
-    wheelAccum.current += e.deltaY * (WHEEL_MODE_PX[e.deltaMode] ?? 1)
-    // RDP: positive rotation = wheel-up; browser deltaY is positive scrolling down.
-    while (Math.abs(wheelAccum.current) >= WHEEL_NOTCH_PX) {
-      const down = wheelAccum.current > 0
-      wheelAccum.current += down ? -WHEEL_NOTCH_PX : WHEEL_NOTCH_PX
-      send(`mw ${p[0]} ${p[1]} ${down ? -120 : 120}`)
-    }
+    const at = toDesktop(e)
+    if (at) input.scroll(at, e.deltaY, e.deltaMode)
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -261,31 +237,16 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
     }
     // Let Cmd-shortcuts stay local (Cmd+Q/W/Tab, etc.) rather than swallowing
     // them into the remote — Ctrl-based combos still reach Windows normally.
-    if (e.metaKey) return
-    const sc = scancodeFor(e.code)
-    if (!sc) return
-    e.preventDefault()
-    heldKeys.current.set(e.code, sc)
-    send(keyCommand(true, sc))
+    if (e.metaKey) {
+      input.releaseTypedKeys()
+      return
+    }
+    if (input.keyDown(e)) e.preventDefault()
   }
 
-  // Release whatever was actually pressed remotely, even if Cmd went down in
-  // between — otherwise the key stays held on the remote until blur.
-  const onKeyUp = (e: React.KeyboardEvent): void => {
-    const sc = heldKeys.current.get(e.code)
-    if (!sc) return
-    e.preventDefault()
-    heldKeys.current.delete(e.code)
-    send(keyCommand(false, sc))
-  }
-
-  const releaseHeldKeys = (): void => {
-    for (const sc of heldKeys.current.values()) send(keyCommand(false, sc))
-    heldKeys.current.clear()
-    setCapturing(false)
-  }
-
-  const fitted = desktop && fitSize(pane, desktop)
+  const fitted = desktop && displaySize(pane, desktop, devicePixelRatio)
+  const density = desktop && fitted ? desktop.width / fitted.width : devicePixelRatio
+  const cursorCss = useMemo(() => cursorStyle(cursor, density), [cursor, density])
 
   return (
     <div
@@ -311,12 +272,18 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
         tabIndex={-1}
         aria-label="Remote desktop keyboard input"
         onKeyDown={onKeyDown}
-        onKeyUp={onKeyUp}
+        onKeyUp={(e) => {
+          if (input.keyUp(e)) e.preventDefault()
+        }}
         onFocus={() => {
           setCapturing(true)
+          input.resume()
           syncClipboard()
         }}
-        onBlur={releaseHeldKeys}
+        onBlur={() => {
+          input.releaseAll()
+          setCapturing(false)
+        }}
         onPaste={onPaste}
         autoComplete="off"
         spellCheck={false}
@@ -344,6 +311,9 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
         onPointerMove={onPointerMove}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
+        onPointerCancel={() => input.releaseButtons()}
+        // The default action would move focus off the keyboard input again.
+        onMouseDown={(e) => e.preventDefault()}
         onWheel={onWheel}
         onContextMenu={(e) => e.preventDefault()}
         style={{
@@ -351,7 +321,7 @@ export default function RdpView({ tab }: Readonly<{ tab: Tab }>) {
           ...(fitted
             ? { width: fitted.width, height: fitted.height }
             : { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }),
-          cursor: 'default',
+          cursor: cursorCss,
         }}
       />
     </div>

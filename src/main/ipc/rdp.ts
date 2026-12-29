@@ -5,25 +5,29 @@ import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { is } from '@electron-toolkit/utils'
 import { NotFoundError, OwnershipError, ValidationError, ConnectionError, toMessage } from './errors'
+import { verifyRdpCertificate } from './rdpCertificates'
+import { connectGeometry, rememberDisplayControl } from './rdpDisplay'
+import { MAX_CLIPBOARD_BYTES, MAX_DESKTOP, RdpStreamParser, type RdpCertificateQuestion } from './rdpStream'
 
 // RDP via the FreeRDP sidecar (native/rdp-spike/rdp-sidecar). Same shape as
 // localTerminal.ts spawning node-pty, but the payload is binary pixels instead
 // of terminal text. The full wire protocol is documented in sidecar.c:
 //
-// - stdout: "NXF2" dirty-rect frames, forwarded to the renderer's canvas, and
-//   "NXC1" clipboard text copied in the session, written to the local
-//   clipboard here (the renderer never sees it).
-// - stdin: the password line, then one input command per line (pointer, keys,
-//   "rs" live resize) from the renderer, validated below, plus "ct" clipboard
-//   text that only this file composes, from the local clipboard.
+// - stdout, parsed by rdpStream.ts: screen updates and pointer shapes go to the
+//   renderer; clipboard text and the certificate question are handled here.
+// - stdin: the password line, then one command per line. The renderer's input
+//   is validated below; "ct" clipboard text, "ak" frame acknowledgements and
+//   "ca" certificate answers are only ever composed by this file.
 
 interface RdpSession {
   proc: ChildProcessWithoutNullStreams
   sender: WebContents
-  // Accumulates partial stdout until a full frame is available.
-  buffer: Buffer
-  // How many times we've had to resync past stray bytes — capped logging.
-  resyncs: number
+  // How many times we've had to skip stray bytes — capped logging.
+  strays: number
+  // Frames the renderer was sent and has painted. It may only acknowledge what
+  // it was sent, since each acknowledgement makes the sidecar send more.
+  sentSeq: number
+  ackedSeq: number
   // The text last exchanged with the session, either way, so a focus or paste
   // doesn't send the session its own copy back.
   lastClipboard: string | null
@@ -31,40 +35,46 @@ interface RdpSession {
   // async). Later stdin writes chain onto it so they keep IPC order: a paste
   // chord sent right after a sync must not overtake the text.
   stdinQueue: Promise<void> | null
+  // Aborted when the session ends, which withdraws an open certificate prompt.
+  ended: AbortController
 }
 
 const sessions = new Map<string, RdpSession>()
 
-// Frame header (all LE): "NXF2" + u32 descW + u32 descH + u32 x + u32 y +
-// u32 w + u32 h + u32 dataLen. Each message is one dirty rectangle blitted at
-// (x,y) onto a descW×descH canvas — see sidecar.c.
-const FRAME_MAGIC = Buffer.from('NXF2', 'ascii')
-const FRAME_HEADER_BYTES = 32
-// Clipboard header (LE): "NXC1" + u32 len, then len bytes of UTF-8.
-const CLIP_MAGIC = Buffer.from('NXC1', 'ascii')
-const CLIP_HEADER_BYTES = 8
-// Guardrail: reject absurd frame sizes so a desync can't make us buffer forever.
-const MAX_FRAME_BYTES = 64 * 1024 * 1024
-// Clipboard text crossing the boundary either way, in UTF-8 bytes. The sidecar
-// enforces the same cap (SIDECAR_CLIPBOARD_MAX_BYTES).
-export const MAX_CLIPBOARD_BYTES = 1024 * 1024
-// Desktop size bounds for connect and live resize. 200 is the Display Control
-// minimum; the top matches what parseFrameHeader accepts back.
+// The Display Control minimum; MAX_DESKTOP is what frames may be.
 const MIN_DESKTOP = 200
-const MAX_DESKTOP = 7680
-// The sidecar's stdin input grammar (see sidecar.c): a two-letter verb and
-// two or three integers. Anything else is dropped at the trust boundary rather
-// than handed to the sidecar's line parser. "ct" (clipboard text) is not in
-// it: only this file composes that command, from the local clipboard.
-const INPUT_LINE = /^(?:mv|md|mu|mw|kd|ku|uc|rs)(?: -?\d{1,6}){2,3}$/
-// Cap how many resync events we log per session so a chatty stream can't spam.
-const MAX_RESYNC_LOGS = 5
+const MIN_SCALE = 100
+const MAX_SCALE = 500
+// Cap how many stray-byte events we log per session so a chatty stream can't spam.
+const MAX_STRAY_LOGS = 5
+
+// The input commands the renderer may send (see sidecar.c): a verb and the range
+// of each of its numbers. Anything else is dropped at the trust boundary
+// rather than handed to the sidecar's line parser.
+type Range = readonly [min: number, max: number]
+const COORDINATE: Range = [0, MAX_DESKTOP]
+const FLAG: Range = [0, 1]
+const BUTTON: Range = [0, 4]
+const DESKTOP: Range = [MIN_DESKTOP, MAX_DESKTOP]
+const INPUT_COMMANDS: ReadonlyMap<string, readonly Range[]> = new Map([
+  ['mv', [COORDINATE, COORDINATE]],
+  ['md', [COORDINATE, COORDINATE, BUTTON]],
+  ['mu', [COORDINATE, COORDINATE, BUTTON]],
+  ['mw', [COORDINATE, COORDINATE, [-255, 255]]],
+  ['kd', [[0, 255], FLAG]],
+  ['ku', [[0, 255], FLAG]],
+  ['uc', [FLAG, [0, 0xffff]]],
+  ['ks', [[0, 7]]],
+  ['rs', [DESKTOP, DESKTOP, [MIN_SCALE, MAX_SCALE]]],
+])
+const INPUT_LINE = /^[a-z]{2}(?: -?\d{1,5}){1,3}$/
 
 export function isValidInputLine(line: unknown): line is string {
   if (typeof line !== 'string' || !INPUT_LINE.test(line)) return false
-  if (!line.startsWith('rs ')) return true
-  const dims = line.slice(3).split(' ').map(Number)
-  return dims.length === 2 && dims.every((d) => d >= MIN_DESKTOP && d <= MAX_DESKTOP)
+  const [verb, ...args] = line.split(' ')
+  const ranges = INPUT_COMMANDS.get(verb)
+  if (ranges?.length !== args.length) return false
+  return ranges.every(([min, max], i) => Number(args[i]) >= min && Number(args[i]) <= max)
 }
 
 // Builds the "ct <len>\n<bytes>" stdin command for local clipboard text, or
@@ -158,6 +168,7 @@ function disposeSession(id: string): void {
   const entry = sessions.get(id)
   if (!entry) return
   sessions.delete(id)
+  entry.ended.abort()
   try {
     entry.proc.kill()
   } catch (err) {
@@ -171,124 +182,55 @@ export function disposeRdpSessionsForSender(senderId: number): void {
   }
 }
 
-// When the buffer doesn't start with a valid message, some non-protocol bytes
-// leaked onto stdout (e.g. a library logging there). Skip forward to the next
-// "NXF2" or "NXC1" so the stream self-heals instead of dying. Logs the stray
-// bytes (capped) so we can see what's polluting the channel. Returns false if
-// no magic is visible yet (so the caller waits for more data instead of
-// dropping a partial header).
-function resyncToMagic(id: string, entry: RdpSession): boolean {
-  const hits = [entry.buffer.indexOf(FRAME_MAGIC, 1), entry.buffer.indexOf(CLIP_MAGIC, 1)].filter(
-    (i) => i !== -1,
-  )
-  const idx = hits.length ? Math.min(...hits) : -1
-  if (idx === -1) {
-    // No magic anywhere; keep the trailing bytes that might be a split magic.
-    if (entry.buffer.length > 3) {
-      logStray(id, entry, entry.buffer.subarray(0, -3))
-      entry.buffer = entry.buffer.subarray(-3)
-    }
-    return false
-  }
-  logStray(id, entry, entry.buffer.subarray(0, idx))
-  entry.buffer = entry.buffer.subarray(idx)
-  return true
-}
-
-function logStray(id: string, entry: RdpSession, stray: Buffer): void {
-  if (stray.length === 0 || entry.resyncs >= MAX_RESYNC_LOGS) return
-  entry.resyncs++
-  const sample = stray.subarray(0, 96)
+function logStray(id: string, entry: RdpSession, sample: Buffer, count: number): void {
+  if (entry.strays >= MAX_STRAY_LOGS) return
+  entry.strays++
   const ascii = sample.toString('latin1').replace(/[^\x20-\x7e]/g, '.')
   console.error(
-    `[rdp] resync ${id}: skipped ${stray.length} stray bytes on stdout` +
-      ` — ascii="${ascii}"${stray.length > 96 ? ' …' : ''}`,
+    `[rdp] ${id}: skipped ${count} stray bytes on stdout — ascii="${ascii}"${count > sample.length ? ' …' : ''}`,
   )
 }
 
-interface FrameHeader {
-  descW: number
-  descH: number
-  x: number
-  y: number
-  w: number
-  h: number
-  dataLen: number
-}
-
-// Validates the header at the buffer head. Returns null when it is not a
-// plausible frame (bad magic, absurd dimensions, a rect outside the desktop, or
-// a dataLen mismatch — e.g. a false "NXF2" matched inside pixel data) so the
-// caller can resync.
-function parseFrameHeader(buffer: Buffer): FrameHeader | null {
-  if (!buffer.subarray(0, 4).equals(FRAME_MAGIC)) return null
-  const descW = buffer.readUInt32LE(4)
-  const descH = buffer.readUInt32LE(8)
-  const x = buffer.readUInt32LE(12)
-  const y = buffer.readUInt32LE(16)
-  const w = buffer.readUInt32LE(20)
-  const h = buffer.readUInt32LE(24)
-  const dataLen = buffer.readUInt32LE(28)
-  if (descW === 0 || descH === 0 || descW > MAX_DESKTOP || descH > MAX_DESKTOP) return null
-  if (w === 0 || h === 0 || w > descW || h > descH) return null
-  // x/y/w/h are unsigned; phrase the bounds check to avoid overflow.
-  if (x > descW - w || y > descH - h) return null
-  if (dataLen !== w * h * 4 || dataLen > MAX_FRAME_BYTES) return null
-  return { descW, descH, x, y, w, h, dataLen }
-}
-
-// Each consume* takes one message off the front of the buffer. They return
-// false when the buffer has to wait for more bytes.
-function consumeFrame(id: string, entry: RdpSession): boolean {
-  if (entry.buffer.length < FRAME_HEADER_BYTES) return false
-  const header = parseFrameHeader(entry.buffer)
-  if (!header) return resyncToMagic(id, entry)
-  const total = FRAME_HEADER_BYTES + header.dataLen
-  if (entry.buffer.length < total) return false
-  if (!entry.sender.isDestroyed()) {
-    // Copy out: the backing buffer is about to be sliced/reused.
-    const { descW, descH, x, y, w, h } = header
-    const pixels = Buffer.from(entry.buffer.subarray(FRAME_HEADER_BYTES, total))
-    entry.sender.send('rdp:frame', id, { descW, descH, x, y, w, h, pixels })
-  }
-  entry.buffer = entry.buffer.subarray(total)
-  return true
-}
-
-function consumeClipboard(id: string, entry: RdpSession): boolean {
-  if (entry.buffer.length < CLIP_HEADER_BYTES) return false
-  const len = entry.buffer.readUInt32LE(4)
-  // An out-of-range length is either a desync or a sidecar breaking the
-  // cap; never buffer toward it.
-  if (len === 0 || len > MAX_CLIPBOARD_BYTES) return resyncToMagic(id, entry)
-  const total = CLIP_HEADER_BYTES + len
-  if (entry.buffer.length < total) return false
-  const text = decodeRemoteClipboard(entry.buffer.subarray(CLIP_HEADER_BYTES, total), process.platform)
-  entry.buffer = entry.buffer.subarray(total)
+function receiveClipboard(id: string, entry: RdpSession, utf8: Buffer): void {
+  const text = decodeRemoteClipboard(utf8, process.platform)
   if (text === null) {
     console.error(`[rdp] ${id}: dropped clipboard text that was not valid UTF-8`)
-    return true
+    return
   }
   entry.lastClipboard = text
   clipboard.writeText(text).catch((err: unknown) => {
     console.error(`[rdp] ${id}: could not write the local clipboard: ${toMessage(err)}`)
   })
-  return true
 }
 
-function consumeMessage(id: string, entry: RdpSession): boolean {
-  if (entry.buffer.length < 4) return false
-  const magic = entry.buffer.subarray(0, 4)
-  if (magic.equals(FRAME_MAGIC)) return consumeFrame(id, entry)
-  if (magic.equals(CLIP_MAGIC)) return consumeClipboard(id, entry)
-  return resyncToMagic(id, entry)
-}
-
-// Pull every complete message out of the accumulated buffer and act on it.
-function drainStdout(id: string, entry: RdpSession): void {
-  for (;;) {
-    if (!consumeMessage(id, entry)) return
+// The sidecar holds the connection, with nothing sent to the server yet, until
+// this answers.
+async function answerCertificate(entry: RdpSession, asked: RdpCertificateQuestion): Promise<void> {
+  const accepted = await verifyRdpCertificate(asked, entry.ended.signal)
+  if (!entry.ended.signal.aborted) {
+    writeStdinNow(entry, `ca ${asked.question} ${accepted ? 1 : 0}\n`, 'certificate answer')
   }
+}
+
+function sendToRenderer(entry: RdpSession, channel: string, ...args: unknown[]): void {
+  if (!entry.sender.isDestroyed()) entry.sender.send(channel, ...args)
+}
+
+function streamParserFor(id: string, entry: RdpSession, target: { host: string; port: number; scale: number }): RdpStreamParser {
+  return new RdpStreamParser({
+    onFrame: (frame) => {
+      entry.sentSeq = frame.seq
+      sendToRenderer(entry, 'rdp:frame', id, frame)
+    },
+    onCursor: (cursor) => sendToRenderer(entry, 'rdp:cursor', id, cursor),
+    onClipboard: (utf8) => receiveClipboard(id, entry, utf8),
+    onDisplayControl: (available) => {
+      rememberDisplayControl(target.host, target.port, available)
+      if (!available && target.scale > MIN_SCALE) sendToRenderer(entry, 'rdp:scale-unsupported', id)
+    },
+    onCertificate: (asked) => void answerCertificate(entry, asked),
+    onStray: (sample, count) => logStray(id, entry, sample, count),
+  })
 }
 
 export function registerRdpHandlers(): void {
@@ -300,12 +242,17 @@ export function registerRdpHandlers(): void {
     if (typeof host !== 'string' || !host) throw new ValidationError('Host is required')
     if (typeof username !== 'string' || !username) throw new ValidationError('Username is required')
     if (typeof password !== 'string') throw new ValidationError('Password is required')
+    // The password is one line of the sidecar's stdin; what follows is commands.
+    if (/[\r\n]/.test(password)) throw new ValidationError('The password must not contain line breaks')
 
     const clamp = (v: unknown, lo: number, hi: number, dflt: number): number =>
       typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : dflt
     const port = clamp(config.port, 1, 65535, 3389)
-    const width = clamp(config.width, MIN_DESKTOP, MAX_DESKTOP, 1280)
-    const height = clamp(config.height, MIN_DESKTOP, MAX_DESKTOP, 800)
+    const { width, height, scale } = connectGeometry(host, port, {
+      width: clamp(config.width, MIN_DESKTOP, MAX_DESKTOP, 1280),
+      height: clamp(config.height, MIN_DESKTOP, MAX_DESKTOP, 800),
+      scale: clamp(config.scale, MIN_SCALE, MAX_SCALE, MIN_SCALE),
+    })
 
     const bin = sidecarPath()
     if (!existsSync(bin)) {
@@ -316,7 +263,7 @@ export function registerRdpHandlers(): void {
 
     const proc = spawn(
       bin,
-      [host, String(port), username, String(width), String(height)],
+      [host, String(port), username, String(width), String(height), String(scale)],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     )
 
@@ -338,10 +285,12 @@ export function registerRdpHandlers(): void {
     const entry: RdpSession = {
       proc,
       sender: event.sender,
-      buffer: Buffer.alloc(0),
-      resyncs: 0,
+      strays: 0,
+      sentSeq: 0,
+      ackedSeq: 0,
       lastClipboard: null,
       stdinQueue: null,
+      ended: new AbortController(),
     }
     sessions.set(id, entry)
 
@@ -352,10 +301,8 @@ export function registerRdpHandlers(): void {
     let lastSidecarMsg: string | null = null
     let lastSidecarError: string | null = null
 
-    proc.stdout.on('data', (chunk: Buffer) => {
-      entry.buffer = entry.buffer.length ? Buffer.concat([entry.buffer, chunk]) : chunk
-      drainStdout(id, entry)
-    })
+    const parser = streamParserFor(id, entry, { host, port, scale })
+    proc.stdout.on('data', (chunk: Buffer) => parser.push(chunk))
 
     // Sidecar diagnostics (connect status, errors) come on stderr.
     proc.stderr.on('data', (chunk: Buffer) => {
@@ -376,11 +323,13 @@ export function registerRdpHandlers(): void {
 
     proc.on('error', (err) => {
       sessions.delete(id)
+      entry.ended.abort()
       if (!event.sender.isDestroyed()) event.sender.send('rdp:closed', id, toMessage(err))
     })
 
     proc.on('exit', (code) => {
       sessions.delete(id)
+      entry.ended.abort()
       if (!event.sender.isDestroyed()) {
         const reason =
           code === 0 ? null : lastSidecarError ?? lastSidecarMsg ?? `sidecar exited (${code})`
@@ -399,12 +348,21 @@ export function registerRdpHandlers(): void {
   // High-frequency input (pointer moves, key events, resizes). Fire-and-forget
   // via .on rather than invoke, so there's no per-event round-trip ack. Each
   // message is one line in the sidecar's stdin grammar; anything that doesn't
-  // match it exactly (extra lines, non-ASCII, oversized numbers, a desktop size
-  // out of bounds) is dropped.
+  // match it exactly (extra lines, non-ASCII, numbers out of range) is dropped.
   ipcMain.on('rdp:input', (event, rawId: unknown, rawLine: unknown) => {
     if (!isValidInputLine(rawLine)) return
     const entry = findOwnedSession(event, rawId)
     if (entry) writeStdin(entry, rawLine + '\n', 'input')
+  })
+
+  // The renderer has painted every frame up to `rawSeq`; the sidecar sends the
+  // next one. Skips the clipboard queue: it changes nothing about input order.
+  ipcMain.on('rdp:ack', (event, rawId: unknown, rawSeq: unknown) => {
+    const entry = findOwnedSession(event, rawId)
+    if (!entry || typeof rawSeq !== 'number' || !Number.isInteger(rawSeq)) return
+    if (rawSeq <= entry.ackedSeq || rawSeq > entry.sentSeq) return
+    entry.ackedSeq = rawSeq
+    writeStdinNow(entry, `ak ${rawSeq}\n`, 'acknowledgement')
   })
 
   // Offer the local clipboard text to the session. The renderer only says

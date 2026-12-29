@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, cleanup, fireEvent } from '@testing-library/react'
 import RdpView from '../RdpView'
+import { useAppStore } from '../../../store'
 import { installWindowApi, seedStore, makeSession, makeTab, WindowApiMock } from '../../../__tests__/harness'
 
 // jsdom has no canvas: return a stub 2d context so blit() can run.
@@ -35,19 +36,17 @@ function resizePane(width: number, height: number) {
   })
 }
 
-type RdpFrame = { descW: number; descH: number; x: number; y: number; w: number; h: number; pixels: Uint8Array }
-type FrameCb = (id: string, frame: RdpFrame) => void
+type FrameCb = Parameters<Window['api']['rdp']['onFrame']>[0]
+type CursorCb = Parameters<Window['api']['rdp']['onCursor']>[0]
 type CloseCb = (id: string, error?: string) => void
 
 // Full-desktop rect at the origin — the common shape in these tests.
-const fullFrame = (w: number, h: number, pixels = new Uint8Array(w * h * 4)): RdpFrame => ({
+const fullFrame = (w: number, h: number, seq = 1): Parameters<FrameCb>[1] => ({
+  seq,
   descW: w,
   descH: h,
-  x: 0,
-  y: 0,
-  w,
-  h,
-  pixels,
+  rects: [{ x: 0, y: 0, w, h }],
+  pixels: new Uint8Array(w * h * 4),
 })
 
 function setup(opts: {
@@ -58,18 +57,23 @@ function setup(opts: {
   const session = opts.session === undefined ? makeSession({ type: 'rdp', port: 3389 }) : opts.session
   let frameCb: FrameCb = () => {}
   let closeCb: CloseCb = () => {}
+  let cursorCb: CursorCb = () => {}
+  let scaleUnsupportedCb: (id: string) => void = () => {}
   const api = installWindowApi({
     sessions: { getCredentials: vi.fn().mockResolvedValue({ password: opts.password ?? 'secret' }) },
     rdp: {
       connect: vi.fn(opts.connectImpl ?? (() => Promise.resolve('rdp-1'))),
       onFrame: vi.fn((cb: FrameCb) => { frameCb = cb; return () => {} }),
+      onCursor: vi.fn((cb: CursorCb) => { cursorCb = cb; return () => {} }),
+      onScaleUnsupported: vi.fn((cb: (id: string) => void) => { scaleUnsupportedCb = cb; return () => {} }),
       onClose: vi.fn((cb: CloseCb) => { closeCb = cb; return () => {} }),
     },
   })
   seedStore({ sessions: session ? [session] : [] })
+  useAppStore.setState({ notifications: [] })
   const tab = makeTab({ view: 'rdp', sessionId: session?.id ?? 'missing' })
   const utils = render(<RdpView tab={tab} />)
-  return { api, tab, session, getFrameCb: () => frameCb, getCloseCb: () => closeCb, ...utils }
+  return { api, tab, session, getFrameCb: () => frameCb, getCloseCb: () => closeCb, getCursorCb: () => cursorCb, getScaleUnsupportedCb: () => scaleUnsupportedCb, ...utils }
 }
 
 async function flushConnect(api: WindowApiMock) {
@@ -119,6 +123,7 @@ describe('RdpView', () => {
       password: 'secret',
       width: 1280, // pane not laid out in jsdom → fallback
       height: 800,
+      scale: 100,
     })
     expect(screen.getByText('Connecting to RDP host…')).toBeTruthy()
   })
@@ -128,7 +133,7 @@ describe('RdpView', () => {
     vi.stubGlobal('devicePixelRatio', 2)
     const { api } = setup()
     await flushConnect(api)
-    expect(api.rdp.connect.mock.calls[0][0]).toMatchObject({ width: 1802, height: 1000 })
+    expect(api.rdp.connect.mock.calls[0][0]).toMatchObject({ width: 1802, height: 1000, scale: 200 })
   })
 
   it('falls back to port 3389 when the session has no port', async () => {
@@ -140,9 +145,9 @@ describe('RdpView', () => {
   it('paints incoming frames to the canvas and flips to connected', async () => {
     const { api, getFrameCb, container } = setup()
     await flushConnect(api)
-    const pixels = new Uint8Array(2 * 2 * 4)
-    act(() => { getFrameCb()('rdp-1', fullFrame(2, 2, pixels)) })
+    act(() => { getFrameCb()('rdp-1', fullFrame(2, 2, 5)) })
     expect(putImageData).toHaveBeenCalledTimes(1)
+    expect(api.rdp.ackFrame).toHaveBeenCalledWith('rdp-1', 5)
     const canvas = container.querySelector('canvas')!
     expect(canvas.width).toBe(2)
     expect(canvas.height).toBe(2)
@@ -158,18 +163,24 @@ describe('RdpView', () => {
     expect(screen.getByText('Connecting to RDP host…')).toBeTruthy()
   })
 
-  it('applies every dirty rect at its offset (no latest-wins coalescing)', async () => {
-    const { api, getFrameCb, container } = setup()
+  it('shows the session\'s pointer on the canvas', async () => {
+    const { api, getFrameCb, getCursorCb, container } = setup()
     await flushConnect(api)
-    act(() => {
-      getFrameCb()('rdp-1', { descW: 8, descH: 8, x: 0, y: 0, w: 2, h: 2, pixels: new Uint8Array(16) })
-      getFrameCb()('rdp-1', { descW: 8, descH: 8, x: 4, y: 4, w: 2, h: 2, pixels: new Uint8Array(16) })
-    })
-    // Both rects paint (dropping any would tear the desktop); the canvas is
-    // sized to the desktop, not to a rect.
-    expect(putImageData).toHaveBeenCalledTimes(2)
-    expect(putImageData.mock.calls[1].slice(1)).toEqual([4, 4]) // blitted at (x,y)
-    expect(container.querySelector('canvas')!.width).toBe(8)
+    act(() => { getFrameCb()('rdp-1', fullFrame(2, 2)) })
+    const canvas = container.querySelector('canvas')!
+    expect(canvas.style.cursor).toBe('default')
+    act(() => { getCursorCb()('other-id', { kind: 'hidden' }) })
+    expect(canvas.style.cursor).toBe('default')
+    act(() => { getCursorCb()('rdp-1', { kind: 'hidden' }) })
+    expect(canvas.style.cursor).toBe('none')
+  })
+
+  it('says when the server cannot scale its text', async () => {
+    const { api, session, getScaleUnsupportedCb } = setup()
+    await flushConnect(api)
+    act(() => { getScaleUnsupportedCb()('rdp-1') })
+    const notes = useAppStore.getState().notifications.map((n) => n.message)
+    expect(notes).toEqual([expect.stringContaining(`${session!.host} can't enlarge its text`)])
   })
 
   it('shows an error when the sidecar closes with an error', async () => {
@@ -228,6 +239,9 @@ describe('RdpView', () => {
       const canvas = ctx.container.querySelector('canvas')!
       canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
       const pane = screen.getByLabelText('Remote desktop keyboard input')
+      // The lock state goes out before the first key; get it out of the way.
+      fireEvent.keyDown(pane, { code: 'NumLock' })
+      ctx.api.rdp.sendInput.mockClear()
       return { ...ctx, canvas, pane }
     }
 
@@ -255,8 +269,8 @@ describe('RdpView', () => {
 
     it('releases held keys when the pane loses focus', async () => {
       const { api, pane } = await connected()
-      fireEvent.keyDown(pane, { code: 'ControlLeft' })
-      fireEvent.keyDown(pane, { code: 'KeyB' })
+      fireEvent.keyDown(pane, { code: 'ControlLeft', ctrlKey: true })
+      fireEvent.keyDown(pane, { code: 'KeyB', ctrlKey: true })
       fireEvent.keyUp(pane, { code: 'KeyB' })
       api.rdp.sendInput.mockClear()
       fireEvent.blur(pane)
@@ -277,10 +291,34 @@ describe('RdpView', () => {
 
     it('focuses keyboard capture and sends button down/up on click', async () => {
       const { api, canvas, pane } = await connected()
-      fireEvent.pointerDown(canvas, { button: 0, clientX: 5, clientY: 6 })
+      fireEvent.pointerDown(canvas, { button: 0, buttons: 1, clientX: 5, clientY: 6 })
       expect(document.activeElement).toBe(pane)
-      fireEvent.pointerUp(canvas, { button: 2, clientX: 5, clientY: 6 })
-      expect(api.rdp.sendInput.mock.calls.map((c: unknown[]) => c[1])).toEqual(['md 5 6 0', 'mu 5 6 1'])
+      fireEvent.pointerUp(canvas, { button: 0, buttons: 0, clientX: 5, clientY: 6 })
+      const sent = api.rdp.sendInput.mock.calls.map((c: unknown[]) => c[1])
+      expect(sent.filter((line) => !String(line).startsWith('ks'))).toEqual(['mv 5 6', 'md 5 6 0', 'mu 5 6 0'])
+    })
+
+    it('keeps focus on keyboard capture through the click', async () => {
+      const { canvas } = await connected()
+      // The browser's default for mousedown would move focus to the page.
+      expect(fireEvent.mouseDown(canvas)).toBe(false)
+    })
+
+    it('releases held buttons when the pointer is taken away', async () => {
+      const { api, canvas } = await connected()
+      fireEvent.pointerDown(canvas, { button: 0, buttons: 1, clientX: 5, clientY: 6 })
+      fireEvent.pointerCancel(canvas)
+      expect(api.rdp.sendInput).toHaveBeenLastCalledWith('rdp-1', 'mu 5 6 0')
+    })
+
+    it('releases everything and lets go of the keyboard when its tab is hidden', async () => {
+      const { api, pane } = await connected()
+      resizePane(100, 100)
+      pane.focus()
+      fireEvent.keyDown(pane, { code: 'KeyA' })
+      resizePane(0, 0)
+      expect(api.rdp.sendInput).toHaveBeenLastCalledWith('rdp-1', 'ku 30 0')
+      expect(document.activeElement).not.toBe(pane)
     })
 
     it('accumulates small wheel deltas into whole notches', async () => {
@@ -289,7 +327,7 @@ describe('RdpView', () => {
       fireEvent.wheel(canvas, { deltaY: 30, clientX: 10, clientY: 20 })
       expect(api.rdp.sendInput).not.toHaveBeenCalled()
       fireEvent.wheel(canvas, { deltaY: 50, clientX: 10, clientY: 20 })
-      expect(api.rdp.sendInput.mock.calls.map((c: unknown[]) => c[1])).toEqual(['mw 10 20 -120'])
+      expect(api.rdp.sendInput.mock.calls.map((c: unknown[]) => c[1])).toEqual(['mv 10 20', 'mw 10 20 -120'])
     })
   })
 
@@ -309,7 +347,7 @@ describe('RdpView', () => {
       act(() => { vi.advanceTimersByTime(299) })
       expect(sent(api)).toEqual([])
       act(() => { vi.advanceTimersByTime(1) })
-      expect(sent(api)).toEqual(['rs 640 480'])
+      expect(sent(api)).toEqual(['rs 640 480 100'])
     })
 
     it('sends only the last size of a burst', async () => {
@@ -318,7 +356,7 @@ describe('RdpView', () => {
       act(() => { vi.advanceTimersByTime(100) })
       resizePane(700, 500)
       act(() => { vi.advanceTimersByTime(300) })
-      expect(sent(api)).toEqual(['rs 700 500'])
+      expect(sent(api)).toEqual(['rs 700 500 100'])
     })
 
     it('does nothing when the desktop already matches or the pane is hidden', async () => {
@@ -327,6 +365,23 @@ describe('RdpView', () => {
       resizePane(0, 0)
       act(() => { vi.advanceTimersByTime(1000) })
       expect(sent(api)).toEqual([])
+    })
+
+    it('follows the window to a display with another scale', async () => {
+      let changed = () => {}
+      vi.stubGlobal('devicePixelRatio', 1)
+      vi.stubGlobal('matchMedia', () => ({
+        addEventListener: (_type: string, cb: () => void) => { changed = cb },
+        removeEventListener: () => {},
+      }))
+      const { api } = await connectedAt(640, 480)
+      resizePane(640, 480)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(sent(api)).toEqual([])
+      vi.stubGlobal('devicePixelRatio', 2)
+      act(() => changed())
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(sent(api)).toEqual(['rs 1280 960 200'])
     })
 
     it('scales the canvas to fit the pane, keeping the aspect ratio', async () => {
@@ -365,8 +420,8 @@ describe('RdpView', () => {
 
     it('does not add a chord when Ctrl+V was already forwarded as keys', async () => {
       const { api, pane } = await connected()
-      fireEvent.keyDown(pane, { code: 'ControlLeft' })
-      fireEvent.keyDown(pane, { code: 'KeyV' })
+      fireEvent.keyDown(pane, { code: 'ControlLeft', ctrlKey: true })
+      fireEvent.keyDown(pane, { code: 'KeyV', ctrlKey: true })
       api.rdp.sendInput.mockClear()
       fireEvent.paste(pane)
       expect(api.rdp.syncClipboard).toHaveBeenCalled()

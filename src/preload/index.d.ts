@@ -49,6 +49,42 @@ interface HostKeyPrompt {
   otherKeyTypes: string[]
 }
 
+/** Everything that changed on an RDP desktop since the previous frame. */
+interface RdpFrame {
+  seq: number
+  descW: number
+  descH: number
+  rects: Array<{ x: number; y: number; w: number; h: number }>
+  /** Each rectangle's RGBA pixels in turn, tightly packed. */
+  pixels: Uint8Array
+}
+
+/** `cached` repeats the shape sent earlier under that id. */
+type RdpCursor =
+  | { kind: 'default' }
+  | { kind: 'hidden' }
+  | { kind: 'shape'; id: number; w: number; h: number; hotX: number; hotY: number; pixels: Uint8Array }
+  | { kind: 'cached'; id: number }
+
+type RdpCertificateDecision = 'trust' | 'once' | 'reject'
+
+interface RdpCertificatePrompt {
+  requestId: string
+  host: string
+  port: number
+  status: 'new' | 'changed'
+  fingerprint: string
+  thumbprint: string
+  knownFingerprint: string | null
+  names: string[]
+  issuer: string
+  selfSigned: boolean
+  validFrom: string
+  validTo: string
+  nameMismatch: boolean
+  expired: boolean
+}
+
 interface SshKeyInfo {
   name: string
   privateKeyPath: string | null
@@ -296,17 +332,20 @@ declare global {
         onDismiss: (cb: (requestId: string) => void) => () => void
       }
       rdp: {
-        connect: (config: { host: string; port?: number; username: string; password: string; width?: number; height?: number }) => Promise<string>
+        connect: (config: { host: string; port?: number; username: string; password: string; width?: number; height?: number; scale?: number }) => Promise<string>
         disconnect: (id: string) => Promise<void>
         sendInput: (id: string, line: string) => void
+        ackFrame: (id: string, seq: number) => void
         syncClipboard: (id: string) => void
-        onFrame: (
-          cb: (
-            id: string,
-            frame: { descW: number; descH: number; x: number; y: number; w: number; h: number; pixels: Uint8Array },
-          ) => void,
-        ) => () => void
+        onFrame: (cb: (id: string, frame: RdpFrame) => void) => () => void
+        onCursor: (cb: (id: string, cursor: RdpCursor) => void) => () => void
+        onScaleUnsupported: (cb: (id: string) => void) => () => void
         onClose: (cb: (id: string, error: string | null) => void) => () => void
+      }
+      rdpCertificates: {
+        respond: (requestId: string, decision: RdpCertificateDecision) => Promise<void>
+        onPrompt: (cb: (prompt: RdpCertificatePrompt) => void) => () => void
+        onDismiss: (cb: (requestId: string) => void) => () => void
       }
       tabs: {
         onCycle: (cb: (dir: 'next' | 'prev') => void) => () => void

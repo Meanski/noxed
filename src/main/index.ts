@@ -29,6 +29,7 @@ import { registerSettingsHandlers } from './ipc/settings'
 import { registerDatabaseHandlers, disposeDatabaseConnectionsForSender } from './ipc/database'
 import { registerLocalFsHandlers } from './ipc/localfs'
 import { registerRdpHandlers, disposeRdpSessionsForSender } from './ipc/rdp'
+import { registerRdpCertificateHandlers } from './ipc/rdpCertificates'
 import { registerHostKeyHandlers } from './ipc/hostKeys'
 import { registerKbdAuthHandlers } from './ipc/kbdAuth'
 import { registerSessionLogHandlers } from './ipc/sessionLog'
@@ -159,6 +160,7 @@ app.whenReady().then(() => {
   registerDatabaseHandlers()
   registerLocalFsHandlers()
   registerRdpHandlers()
+  registerRdpCertificateHandlers()
   registerHostKeyHandlers()
   registerKbdAuthHandlers()
   registerSessionLogHandlers()

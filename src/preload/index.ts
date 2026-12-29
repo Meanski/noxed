@@ -387,34 +387,52 @@ contextBridge.exposeInMainWorld('api', {
 
   // RDP (FreeRDP sidecar — desktop frames to a canvas, input and clipboard over stdin)
   rdp: {
-    connect: (config: { host: string; port?: number; username: string; password: string; width?: number; height?: number }) =>
+    connect: (config: { host: string; port?: number; username: string; password: string; width?: number; height?: number; scale?: number }) =>
       ipcRenderer.invoke('rdp:connect', config),
     disconnect: (id: string) => ipcRenderer.invoke('rdp:disconnect', id),
     // One-way, high-frequency input. `line` is a single sidecar input command
-    // (e.g. "mv 100 200", "md 100 200 0", "kd 30 0", "rs 1920 1080"). Fire-and-forget.
+    // (e.g. "mv 100 200", "md 100 200 0", "kd 30 0", "rs 1920 1080 100"). Fire-and-forget.
     sendInput: (id: string, line: string) => ipcRenderer.send('rdp:input', id, line),
+    // Reports every frame up to `seq` painted; only then does the session send more.
+    ackFrame: (id: string, seq: number) => ipcRenderer.send('rdp:ack', id, seq),
     // Asks main to offer the local clipboard text to the session. Fire-and-forget.
     syncClipboard: (id: string) => ipcRenderer.send('rdp:clipboard-sync', id),
-    // Each frame is one dirty rectangle: blit `pixels` (w×h RGBA) at (x,y) on a
-    // descW×descH canvas.
-    onFrame: (
-      cb: (
-        id: string,
-        frame: { descW: number; descH: number; x: number; y: number; w: number; h: number; pixels: Uint8Array },
-      ) => void,
-    ) => {
-      const handler = (
-        _e: any,
-        id: string,
-        frame: { descW: number; descH: number; x: number; y: number; w: number; h: number; pixels: Uint8Array },
-      ) => cb(id, frame)
+    onFrame: (cb: (id: string, frame: unknown) => void) => {
+      const handler = (_e: any, id: string, frame: unknown) => cb(id, frame)
       ipcRenderer.on('rdp:frame', handler)
       return () => ipcRenderer.off('rdp:frame', handler)
+    },
+    onCursor: (cb: (id: string, cursor: unknown) => void) => {
+      const handler = (_e: any, id: string, cursor: unknown) => cb(id, cursor)
+      ipcRenderer.on('rdp:cursor', handler)
+      return () => ipcRenderer.off('rdp:cursor', handler)
+    },
+    // The server can't enlarge its text for this display.
+    onScaleUnsupported: (cb: (id: string) => void) => {
+      const handler = (_e: any, id: string) => cb(id)
+      ipcRenderer.on('rdp:scale-unsupported', handler)
+      return () => ipcRenderer.off('rdp:scale-unsupported', handler)
     },
     onClose: (cb: (id: string, error: string | null) => void) => {
       const handler = (_e: any, id: string, error: string | null) => cb(id, error)
       ipcRenderer.on('rdp:closed', handler)
       return () => ipcRenderer.off('rdp:closed', handler)
+    },
+  },
+
+  // RDP server certificates: main asks the renderer to confirm unknown/changed ones.
+  rdpCertificates: {
+    respond: (requestId: string, decision: 'trust' | 'once' | 'reject') =>
+      ipcRenderer.invoke('rdp:cert-respond', requestId, decision),
+    onPrompt: (cb: (prompt: unknown) => void) => {
+      const handler = (_e: any, prompt: unknown) => cb(prompt)
+      ipcRenderer.on('rdp:cert-prompt', handler)
+      return () => ipcRenderer.off('rdp:cert-prompt', handler)
+    },
+    onDismiss: (cb: (requestId: string) => void) => {
+      const handler = (_e: any, requestId: string) => cb(requestId)
+      ipcRenderer.on('rdp:cert-dismiss', handler)
+      return () => ipcRenderer.off('rdp:cert-dismiss', handler)
     },
   },
 
