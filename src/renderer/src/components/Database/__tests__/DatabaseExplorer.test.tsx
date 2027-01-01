@@ -100,7 +100,8 @@ describe('DatabaseExplorer — connect flow', () => {
   it('shows connecting state then the schema sidebar after connect', async () => {
     const { api, session } = setup()
     render(<DatabaseExplorer tab={useAppStore.getState().tabs[0]} />)
-    expect(screen.getByText(/Connecting to appdb/)).toBeTruthy()
+    expect(screen.getByText(`Connecting to ${session.label}`)).toBeTruthy()
+    expect(screen.getByText('PostgreSQL · appdb on db.example.com:5432')).toBeTruthy()
     await screen.findByText('Tables (3)')
     expect(api.sessions.getCredentials).toHaveBeenCalledWith(session.id)
     expect(api.database.connect).toHaveBeenCalledWith({
@@ -128,6 +129,19 @@ describe('DatabaseExplorer — connect flow', () => {
     fireEvent.click(screen.getByText('Retry'))
     await screen.findByText('Tables (3)')
     expect(api.database.connect).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancelling closes the tab, and a connection that opens afterwards is closed again', async () => {
+    let open: (id: string) => void = () => {}
+    const { tab, api } = setup({}, { connect: vi.fn().mockReturnValue(new Promise<string>(resolve => { open = resolve })) })
+    const { unmount } = render(<DatabaseExplorer tab={tab} />)
+    await waitFor(() => expect(api.database.connect).toHaveBeenCalled())
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(useAppStore.getState().tabs).toHaveLength(0)
+    unmount()
+    await act(async () => open('db-late'))
+    expect(api.database.disconnect).toHaveBeenCalledWith('db-late')
+    expect(api.database.tables).not.toHaveBeenCalled()
   })
 
   it('maps a locked-vault credential error to a friendly message', async () => {

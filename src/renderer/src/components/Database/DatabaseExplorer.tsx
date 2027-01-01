@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { useAppStore, Tab } from '../../store'
+import { useAppStore, type Session, type Tab } from '../../store'
+import ConnectionScreen from '../ConnectionScreen'
 import SplitHandle from '../SplitHandle'
 import ResultsGrid from './ResultsGrid'
 import SchemaSidebar from './SchemaSidebar'
@@ -15,6 +16,7 @@ import DeleteRowModal from './DeleteRowModal'
 import ErDiagram from './ErDiagram'
 import ExportTableModal, { type ExportFormat } from './ExportTableModal'
 import { ipcErrorMessage } from '../../lib/format'
+import { connectionColor } from '../../lib/colors'
 import { Activity, AlertTriangle, Database, Loader2, Pin } from 'lucide-react'
 
 interface SavedQuery { sql: string; label: string; ts: number }
@@ -44,7 +46,9 @@ function computeRowDiff(prev: QueryResult | null, next: QueryResult): Set<string
 export default function DatabaseExplorer({ tab }: Readonly<{ tab: Tab }>) {
   const sessions = useAppStore(s => s.sessions)
   const updateTab = useAppStore(s => s.updateTab)
+  const closeTab = useAppStore(s => s.closeTab)
   const session = sessions.find(s => s.id === tab.sessionId)
+  const sshHost = sessions.find(s => s.id === session?.sshHostId)
 
   const [clientId, setClientId] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(true)
@@ -83,6 +87,7 @@ export default function DatabaseExplorer({ tab }: Readonly<{ tab: Tab }>) {
   const countdownRef = useRef<NodeJS.Timeout | null>(null)
 
   const clientRef = useRef<string | null>(null)
+  const closedRef = useRef(false)
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const editorWrapRef = useRef<HTMLDivElement>(null)
 
@@ -110,22 +115,25 @@ export default function DatabaseExplorer({ tab }: Readonly<{ tab: Tab }>) {
       const id = await window.api.database.connect(session.dbType === 'sqlite'
         ? { dbType: 'sqlite', filePath: session.filePath }
         : { dbType: session.dbType || 'postgresql', host: session.host, port: session.port, username: session.username || '', password: creds?.password, database: session.databaseName || session.host, ssl: session.sslMode, sshHostId: session.sshHostId })
+      // Cancelled, or the tab was closed, while the server was still answering.
+      if (closedRef.current) { releaseClient(id); return }
       setClientId(id); clientRef.current = id; updateTab(tab.id, { status: 'connected' }); setConnecting(false)
       refreshTables(id)
-    } catch (err: any) { setError(err?.message ?? 'Connection failed'); updateTab(tab.id, { status: 'error', errorMessage: err?.message }); setConnecting(false) }
+    } catch (err: any) {
+      if (closedRef.current) return
+      const message = ipcErrorMessage(err, 'Connection failed')
+      setError(message); updateTab(tab.id, { status: 'error', errorMessage: message }); setConnecting(false)
+    }
   }, [session])
 
   useEffect(() => {
+    closedRef.current = false
     connect()
     return () => {
+      closedRef.current = true
       if (watchTimerRef.current) clearInterval(watchTimerRef.current)
       if (countdownRef.current) clearInterval(countdownRef.current)
-      if (clientRef.current) {
-        window.api.database.disconnect(clientRef.current).catch((err: any) => {
-          // Best-effort: connection may already be torn down by main on tab close.
-          console.error('[db] disconnect on unmount failed:', err?.message ?? err)
-        })
-      }
+      if (clientRef.current) releaseClient(clientRef.current)
     }
   }, [])
 
@@ -309,8 +317,20 @@ export default function DatabaseExplorer({ tab }: Readonly<{ tab: Tab }>) {
   const selectedIndex = selectedRow ? sortedRows.indexOf(selectedRow) : -1
   const detailRow = selectedIndex === -1 ? null : selectedRow
 
-  if (connecting) return <div className="flex items-center justify-center h-full" style={{ background: 'var(--nox-bg)' }}><div className="text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto mb-3" style={{ color: '#3B5CCC' }} /><p className="text-[11px]" style={{ color: 'var(--nox-text-2)' }}>Connecting to {session?.databaseName || session?.host}</p></div></div>
-  if (error && !clientId) return <div className="flex items-center justify-center h-full" style={{ background: 'var(--nox-bg)' }}><div className="text-center max-w-md px-6"><AlertTriangle className="w-6 h-6 mx-auto mb-3" style={{ color: '#EF4444' }} /><p className="text-[10px] mb-4 font-mono" style={{ color: 'var(--nox-text-3)' }}>{error}</p><button onClick={connect} className="px-4 py-1.5 rounded text-[11px] text-white" style={{ background: '#3B5CCC' }}>Retry</button></div></div>
+  if (connecting || (error && !clientId)) {
+    return (
+      <ConnectionScreen
+        name={session?.label || session?.databaseName || session?.host || 'database'}
+        detail={session ? connectionDetail(session, dbType) : dbType}
+        via={sshHost?.label || sshHost?.host}
+        icon={<Database className="w-6 h-6" />}
+        color={connectionColor('database')}
+        error={connecting ? null : error}
+        onRetry={connect}
+        onClose={() => closeTab(tab.id)}
+      />
+    )
+  }
 
   return (
     <div className="flex h-full w-full min-w-0 min-h-0 overflow-hidden" style={{ background: 'var(--nox-bg)' }}>
@@ -476,6 +496,19 @@ function SavedPanel({ savedQueries, onPick }: Readonly<{ savedQueries: SavedQuer
 }
 
 /* ── Helpers ────────────────────────────────────────────────────────────── */
+
+function releaseClient(id: string) {
+  window.api.database.disconnect(id).catch((err: any) => {
+    // Best-effort: main may have torn the connection down already.
+    console.error('[db] disconnect failed:', err?.message ?? err)
+  })
+}
+
+function connectionDetail(session: Session, dbType: string): string {
+  if (session.dbType === 'sqlite') return `${dbType} · ${session.filePath ?? ''}`
+  const server = `${session.host}:${session.port}`
+  return session.databaseName ? `${dbType} · ${session.databaseName} on ${server}` : `${dbType} · ${server}`
+}
 
 function filterTables(tables: string[], filter: string): string[] {
   if (!filter) return tables
