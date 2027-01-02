@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { needsPasteConfirmation, usePasteGuard } from '../usePasteGuard'
 import { DEFAULT_TERMINAL_BEHAVIOR, type TerminalBehavior } from '../terminalSettings'
@@ -7,7 +7,7 @@ import { DEFAULT_TERMINAL_BEHAVIOR, type TerminalBehavior } from '../terminalSet
 function fakeTerm(bracketedPasteMode = false) {
   return {
     element: document.createElement('div'),
-    modes: { bracketedPasteMode },
+    modes: { bracketedPasteMode, mouseTrackingMode: 'none' },
     paste: vi.fn(),
     focus: vi.fn(),
   }
@@ -86,5 +86,48 @@ describe('usePasteGuard', () => {
     const ref = { current: DEFAULT_TERMINAL_BEHAVIOR }
     const { result } = renderHook(() => usePasteGuard(ref))
     expect(() => result.current.attach({ element: undefined } as never)()).not.toThrow()
+  })
+})
+
+describe('right-click paste', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function rightClick(term: ReturnType<typeof fakeTerm>, text: string, platform = 'win32') {
+    Object.assign(window, { api: { platform } })
+    const readText = vi.fn().mockResolvedValue(text)
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    await act(async () => { term.element.dispatchEvent(event) })
+    return { event, readText }
+  }
+
+  it('pastes the clipboard on Windows', async () => {
+    const { term } = setup()
+    const { event } = await rightClick(term, 'echo hi')
+    expect(event.defaultPrevented).toBe(true)
+    expect(term.paste).toHaveBeenCalledExactlyOnceWith('echo hi')
+  })
+
+  it('asks first when there are several lines', async () => {
+    const { term, hook } = setup()
+    await rightClick(term, 'one\ntwo')
+    expect(term.paste).not.toHaveBeenCalled()
+    expect(hook.result.current.pending?.text).toBe('one\ntwo')
+  })
+
+  it('leaves other platforms and mouse-aware programs alone', async () => {
+    const { term } = setup()
+    expect((await rightClick(term, 'x', 'darwin')).readText).not.toHaveBeenCalled()
+    expect((await rightClick(term, 'x', 'linux')).readText).not.toHaveBeenCalled()
+    term.modes.mouseTrackingMode = 'vt200'
+    expect((await rightClick(term, 'x')).readText).not.toHaveBeenCalled()
+  })
+
+  it('does nothing with an empty clipboard or after the terminal closed', async () => {
+    const { term, detach } = setup()
+    await rightClick(term, '')
+    detach()
+    await rightClick(term, 'late')
+    expect(term.paste).not.toHaveBeenCalled()
   })
 })
