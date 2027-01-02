@@ -12,6 +12,7 @@ vi.mock('@xterm/xterm', () => {
     cols = 80
     rows = 24
     open = vi.fn()
+    attachCustomKeyEventHandler = vi.fn()
     write = vi.fn()
     clear = vi.fn()
     dispose = vi.fn()

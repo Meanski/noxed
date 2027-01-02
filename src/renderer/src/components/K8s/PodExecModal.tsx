@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { X, ChevronDown } from 'lucide-react'
 import Backdrop from '../Backdrop'
+import { attachPasteKey } from '../Terminal/terminalPasteKey'
 
 interface Props {
   context: string
@@ -53,6 +54,7 @@ export default function PodExecModal({ context, namespace, pod, containers, kube
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(containerRef.current)
+    attachPasteKey(term)
     setTimeout(() => fit.fit(), 0)
 
     term.onData(data => {

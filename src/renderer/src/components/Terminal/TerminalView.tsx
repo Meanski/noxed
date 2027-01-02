@@ -17,6 +17,7 @@ import {
 } from './terminalSettings'
 import { useTerminalSettings } from './useTerminalSettings'
 import { usePasteGuard } from './usePasteGuard'
+import { attachPasteKey } from './terminalPasteKey'
 import { useSessionRecording } from './useSessionRecording'
 import PasteConfirmModal from './PasteConfirmModal'
 import FilesDrawer from '../SFTP/FilesDrawer'
@@ -251,6 +252,7 @@ export default function TerminalView({ tab }: Readonly<Props>) {
     searchAddonRef.current = search
     term.attachCustomWheelEventHandler((event) => handleTerminalWheel(event, term))
     term.open(container)
+    attachPasteKey(term)
     const detachPasteGuard = pasteGuard.attach(term)
     const onWheel = (event: WheelEvent) => handleTerminalWheel(event, term)
     container.addEventListener('wheel', onWheel, { capture: true, passive: false })

@@ -12,6 +12,7 @@ import {
 } from './terminalSettings'
 import { useTerminalSettings } from './useTerminalSettings'
 import { usePasteGuard } from './usePasteGuard'
+import { attachPasteKey } from './terminalPasteKey'
 import PasteConfirmModal from './PasteConfirmModal'
 
 interface Props {
@@ -64,6 +65,7 @@ export default function LocalTerminalView({ tab }: Readonly<Props>) {
     term.loadAddon(search)
     term.loadAddon(new WebLinksAddon())
     term.open(container)
+    attachPasteKey(term)
     const detachPasteGuard = pasteGuard.attach(term)
     termRef.current = term
     fitRef.current = fit

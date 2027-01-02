@@ -26,6 +26,7 @@ vi.mock('@xterm/xterm', () => {
     modes = { bracketedPasteMode: false }
     paste = vi.fn()
     open = vi.fn()
+    attachCustomKeyEventHandler = vi.fn()
     write = vi.fn()
     dispose = vi.fn()
     focus = vi.fn()
