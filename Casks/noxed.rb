@@ -1,6 +1,6 @@
 cask "noxed" do
-  version "0.7.1"
-  sha256 "264d5858abd2457496e261a98152f5c1d82e3ac0d3dc74ef7476cd8233b6c75d"
+  version "0.7.2"
+  sha256 "1fb68cd921500a651a3229f6f05161d3a522a8971847ffca72256132477da1c6"
 
   url "https://github.com/Meanski/noxed/releases/download/v#{version}/noxed-#{version}-arm64.dmg",
       verified: "github.com/Meanski/noxed/"
